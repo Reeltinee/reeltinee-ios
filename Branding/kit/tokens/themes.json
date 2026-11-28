@@ -1,0 +1,28 @@
+{
+  "mid-century-modern": {
+    "primary": "#0E7C7B",
+    "accent": "#D94A3A",
+    "cream": "#F7E9DB",
+    "deep": "#15484A",
+    "background": "#102B2D",
+    "surface": "#15484A",
+    "text": "#F7E9DB",
+    "muted": "#B6D1CE",
+    "actionBackground": "#D94A3A",
+    "actionText": "#102B2D",
+    "focus": "#F6B347"
+  },
+  "sunset-matinee": {
+    "primary": "#C54E30",
+    "accent": "#F6B347",
+    "cream": "#F6E8D6",
+    "deep": "#5A2A6C",
+    "background": "#201521",
+    "surface": "#36243D",
+    "text": "#F6E8D6",
+    "muted": "#D5BCCF",
+    "actionBackground": "#F6B347",
+    "actionText": "#201521",
+    "focus": "#F6B347"
+  }
+}

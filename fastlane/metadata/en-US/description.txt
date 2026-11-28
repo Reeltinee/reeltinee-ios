@@ -1,0 +1,31 @@
+Reeltinee plays live TV, films and series from your own Reeltinee server, a self-hosted media server, on iPhone, iPad and Apple TV.
+
+Reeltinee doesn't include or sell any content. You need access to a Reeltinee server: your own, or one whose operator has invited you. The app shows and plays only what that server holds.
+
+YOUR SERVER, YOUR WAY
+• Type your server's address and sign in with a short code, approved on your server's own web page. No password typed on the TV.
+• Change servers at any time in Settings.
+
+LIVE TV
+• A cable-style guide: channels down, programs across, favorites first, with categories.
+• Watch what's on, swipe between channels, and catch up on programs your server keeps.
+• Record a program or a whole series when your server has recording turned on.
+
+FILMS AND SERIES
+• Browse your library by genre, decade and collection, with search.
+• Resume where you left off on any device, with seasons, episodes and Next Episode.
+• Skip intros and recaps when your server marks them.
+
+AT HOME AND AWAY
+• Picture in Picture on iPhone and iPad.
+• Play on your TV with AirPlay or Google Cast.
+• Low data mode for mobile networks.
+
+MADE FOR EVERY SCREEN
+• One app for iPhone, iPad and Apple TV, with a remote-friendly design on the big screen.
+• Two themes, Mid-Century Modern and Sunset Matinee, and an alternate app icon.
+
+PRIVATE BY DESIGN
+• Reeltinee talks only to the server you choose. Its developer runs no server for you and receives nothing about what you watch.
+
+Every day's a matinee.

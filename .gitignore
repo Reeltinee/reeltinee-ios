@@ -1,0 +1,9 @@
+*.xcodeproj/
+build/
+DerivedData/
+.swiftpm/
+xcuserdata/
+fastlane/screenshots/
+fastlane/report.xml
+fastlane/README.md
+*.p8

@@ -1,0 +1,26 @@
+:root, [data-theme="mid-century-modern"] {
+  --rt-primary: #0E7C7B;
+  --rt-accent: #D94A3A;
+  --rt-cream: #F7E9DB;
+  --rt-deep: #15484A;
+  --rt-background: #102B2D;
+  --rt-surface: #15484A;
+  --rt-text: #F7E9DB;
+  --rt-muted: #B6D1CE;
+  --rt-actionBackground: #D94A3A;
+  --rt-actionText: #102B2D;
+  --rt-focus: #F6B347;
+}
+[data-theme="sunset-matinee"] {
+  --rt-primary: #C54E30;
+  --rt-accent: #F6B347;
+  --rt-cream: #F6E8D6;
+  --rt-deep: #5A2A6C;
+  --rt-background: #201521;
+  --rt-surface: #36243D;
+  --rt-text: #F6E8D6;
+  --rt-muted: #D5BCCF;
+  --rt-actionBackground: #F6B347;
+  --rt-actionText: #201521;
+  --rt-focus: #F6B347;
+}

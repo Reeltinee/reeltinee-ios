@@ -1,0 +1,5 @@
+# The iPhone and iPad app's bundle ID. The Apple TV app's is REELTINEE_TV_BUNDLE_ID
+# in the Fastfile: the same ID for one App Store record covering both apps
+# (universal purchase), else its own record (README.md, "App Store").
+app_identifier("io.github.reeltinee.app")
+# The team comes from the API key; nothing personal is kept here.

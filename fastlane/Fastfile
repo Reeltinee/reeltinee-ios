@@ -1,0 +1,88 @@
+# The App Store listing for Reeltinee.
+#
+#   bundle exec fastlane check      # metadata limits and placeholders, no credentials
+#   bundle exec fastlane beta       # archive both apps and upload them to TestFlight
+#   bundle exec fastlane metadata   # text, categories and screenshots to App Store Connect
+#   bundle exec fastlane submit     # submit the latest builds for App Review
+#
+# Credentials come from the environment, never from the repository:
+#   ASC_KEY_PATH   the App Store Connect API key (.p8) on disk, mode 0600
+#   ASC_KEY_ID, ASC_ISSUER_ID, REELTINEE_TEAM_ID
+# CI writes them for the job from its secret store and removes them after it.
+
+default_platform(:ios)
+
+ROOT = File.expand_path("..", __dir__)
+TV_BUNDLE_ID = ENV.fetch("REELTINEE_TV_BUNDLE_ID", "io.github.reeltinee.app")
+PRIVACY_TEXT = File.read(File.join(ROOT, "Support/Shared/Legal/PrivacyPolicy.txt"))
+
+def api_key
+  app_store_connect_api_key(
+    key_id: ENV.fetch("ASC_KEY_ID"),
+    issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+    key_filepath: ENV.fetch("ASC_KEY_PATH"),
+    in_house: false
+  )
+end
+
+def check_metadata!
+  sh("python3", "-I", File.join(ROOT, "scripts/check-metadata.py"), "--strict")
+end
+
+# What both platforms send: the shared metadata folder, no binary.
+def listing(platform:, app_identifier:, screenshots:, submit: false)
+  deliver(
+    api_key: api_key,
+    platform: platform,
+    app_identifier: app_identifier,
+    metadata_path: File.join(ROOT, "fastlane/metadata"),
+    screenshots_path: File.join(ROOT, "fastlane/screenshots", screenshots),
+    skip_binary_upload: true,
+    overwrite_screenshots: true,
+    apple_tv_privacy_policy: platform == "appletvos" ? { "en-US" => PRIVACY_TEXT } : nil,
+    submit_for_review: submit,
+    automatic_release: false,
+    phased_release: false,
+    precheck_include_in_app_purchases: false,
+    force: true,
+    submission_information: {
+      # Only HTTPS and Apple's own encryption (ITSAppUsesNonExemptEncryption NO).
+      export_compliance_uses_encryption: false,
+      # No advertising identifier.
+      add_id_info_uses_idfa: false,
+      # It plays from the viewer's server; the review server holds only CC BY
+      # and public-domain films (README.md, "App Store"). The owner
+      # confirms this answer before submitting.
+      content_rights_contains_third_party_content: true,
+      content_rights_has_rights: true
+    }
+  )
+end
+
+platform :ios do
+  desc "Metadata limits and placeholders (no credentials)"
+  lane :check do
+    sh("python3", "-I", File.join(ROOT, "scripts/check-metadata.py"))
+  end
+
+  desc "Archive both apps and upload them to App Store Connect (TestFlight)"
+  lane :beta do
+    sh(File.join(ROOT, "scripts/archive.sh"))
+    sh(File.join(ROOT, "scripts/upload.sh"))
+  end
+
+  desc "Text, categories and screenshots for both apps; nothing is submitted"
+  lane :metadata do
+    check_metadata!
+    listing(platform: "ios", app_identifier: "io.github.reeltinee.app", screenshots: "ios")
+    listing(platform: "appletvos", app_identifier: TV_BUNDLE_ID, screenshots: "tvos")
+  end
+
+  desc "Submit the latest uploaded builds for App Review (the owner's go first)"
+  lane :submit do
+    check_metadata!
+    UI.user_error!("Set REELTINEE_SUBMIT=yes once the owner has said to submit") unless ENV["REELTINEE_SUBMIT"] == "yes"
+    listing(platform: "ios", app_identifier: "io.github.reeltinee.app", screenshots: "ios", submit: true)
+    listing(platform: "appletvos", app_identifier: TV_BUNDLE_ID, screenshots: "tvos", submit: true)
+  end
+end

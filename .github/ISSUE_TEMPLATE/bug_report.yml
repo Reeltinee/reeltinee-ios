@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a problem with the iPhone, iPad or Apple TV app
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Take out server addresses, account names and anything that identifies your server before you post.
+        The app plays only what your Reeltinee server offers: questions about where to get content will be closed.
+  - type: input
+    id: app
+    attributes:
+      label: App version
+      description: Settings shows it at the bottom; or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and OS
+      placeholder: iPhone 17, iOS 26.2 / Apple TV 4K, tvOS 26.1
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Reeltinee server version
+      description: The server's Settings, Server shows it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: Steps to reproduce if you can, and whether it was live TV, a film or an episode.
+    validations:
+      required: true

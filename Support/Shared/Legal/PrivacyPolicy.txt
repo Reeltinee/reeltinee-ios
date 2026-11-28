@@ -1,0 +1,46 @@
+# Reeltinee Privacy Policy
+
+Last updated: 28 November 2026
+
+Reeltinee is an app for iPhone, iPad and Apple TV that plays live TV, films and series from a Reeltinee server you choose. Reeltinee includes no content of its own, and its developer does not run a server for you.
+
+## What the developer receives
+
+Nothing. Reeltinee has no analytics, advertising, tracking or crash reporting of its own, and you don't create an account with its developer. The developer never sees what you watch, your server's address or your sign-in.
+
+## What goes to your Reeltinee server
+
+The app talks to the server whose address you type in, and only to it:
+
+- the sign-in, with a code you approve on the server's own web page;
+- what you browse and play: the guide, the library, searches, playback, how far you got, favorites and recordings.
+
+That server is run by you or by whoever invited you to it. Its operator holds that information and decides how it is kept, and their own policy applies. The app's developer has no access to it.
+
+## What stays on your device
+
+- The server's address and the app's settings: theme, app icon, low data mode, recent searches and recent channels.
+- Your sign-in, in the device's keychain.
+
+Sign Out (in Settings) removes the sign-in from the device and from the server. Deleting the app removes its settings.
+
+## Other companies' software in the app
+
+- **Google Cast (iPhone and iPad only).** To find Cast devices on your network and play on them, the app includes Google's Cast software. Google says this software collects a device identifier, diagnostic data and how its features are used, not linked to your identity and not used for tracking, for its own analytics and to make casting work. Google's privacy policy applies: https://policies.google.com/privacy
+- **YouTube trailers.** When you play a trailer from YouTube, it plays in YouTube's privacy-enhanced player (iPhone and iPad) or in the YouTube app (Apple TV), and YouTube's privacy policy applies: https://policies.google.com/privacy
+
+## Local network
+
+The app asks for local network access so that it can reach a server on your home network and, on iPhone and iPad, find Cast devices. Nothing found on your network is sent to the developer.
+
+## Children
+
+Reeltinee isn't directed at children, and its developer collects no information from anyone.
+
+## Changes
+
+If this policy changes, the new version is posted at the same address with a new date.
+
+## Contact
+
+Questions about this policy: use the contact on Reeltinee's support page, linked from the App Store listing. Questions about what a server keeps go to that server's operator.

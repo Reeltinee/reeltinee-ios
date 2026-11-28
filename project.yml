@@ -1,0 +1,196 @@
+# XcodeGen spec: `xcodegen generate` writes Reeltinee.xcodeproj (not checked in).
+name: Reeltinee
+options:
+  bundleIdPrefix: io.github.reeltinee
+  deploymentTarget:
+    iOS: "18.0"
+    tvOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    # Release builds get YYYYMMDD.HHMM (UTC) from scripts/archive.sh.
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+packages:
+  AetherEngine:
+    url: https://github.com/superuser404notfound/AetherEngine
+    exactVersion: 7.68.0
+  # Google's own SPM manifest for the Cast sender SDK (iPhone only; the
+  # dynamic framework carries the Cast dialog's resources).
+  GoogleCast:
+    url: https://github.com/googlecast/google-cast-ios-sdk
+    exactVersion: 4.8.6
+targets:
+  Reeltinee:
+    type: application
+    platform: iOS
+    sources:
+      - Shared
+      - Support/iOS/Assets.xcassets
+      - Support/Shared/PrivacyInfo.xcprivacy
+      - Support/Shared/Fonts
+      - Support/Shared/Legal
+    dependencies:
+      - package: AetherEngine
+      - package: GoogleCast
+        product: GoogleCastDynamic
+    info:
+      path: Support/iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Reeltinee
+        # From the build settings, so scripts/archive.sh's build number and
+        # MARKETING_VERSION reach the app (XcodeGen writes "1.0" and "1" otherwise).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchInk
+        # Dark only (Branding/UI-MOTIF.md).
+        UIUserInterfaceStyle: Dark
+        # The brand's fonts, SIL OFL 1.1 (Support/Shared/Fonts, licences beside them).
+        UIAppFonts: &fonts
+          - BarlowCondensed-Medium.ttf
+          - BarlowCondensed-SemiBold.ttf
+          - BarlowCondensed-Bold.ttf
+          - DMSans-Regular.ttf
+          - DMSans-Medium.ttf
+          - DMSans-Bold.ttf
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # iPad: every orientation, which Split View and Slide Over need too.
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
+           UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: Reeltinee connects to your Reeltinee server and finds Cast devices to play on.
+        # Cast discovery, and the Default Media Receiver's own service.
+        NSBonjourServices: [_googlecast._tcp, _CC1AD845._googlecast._tcp]
+        # Only HTTPS and Apple's own encryption: no export-compliance
+        # question at each upload.
+        ITSAppUsesNonExemptEncryption: false
+        # A home server by its LAN name (reeltinee.local) over plain http; the
+        # internet stays HTTPS-only.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.reeltinee.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Settings' App Icon row: the Sunset icon as the alternate.
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconSunset
+        # iPhone and iPad.
+        TARGETED_DEVICE_FAMILY: "1,2"
+  Reeltinee TV:
+    type: application
+    platform: tvOS
+    sources:
+      - Shared
+      - Support/tvOS/Assets.xcassets
+      - Support/Shared/PrivacyInfo.xcprivacy
+      - Support/Shared/Fonts
+      - Support/Shared/Legal
+    dependencies:
+      - package: AetherEngine
+    info:
+      path: Support/tvOS/Info.plist
+      properties:
+        CFBundleDisplayName: Reeltinee
+        # From the build settings, so scripts/archive.sh's build number and
+        # MARKETING_VERSION reach the app (XcodeGen writes "1.0" and "1" otherwise).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchInk
+        UIUserInterfaceStyle: Dark
+        UIAppFonts: *fonts
+        # A server on the home network (reeltinee.local, a LAN address).
+        NSLocalNetworkUsageDescription: Reeltinee connects to your Reeltinee server on your network.
+        # Trailers open in the YouTube app; canOpenURL needs the scheme listed.
+        LSApplicationQueriesSchemes: [youtube]
+        # Only HTTPS and Apple's own encryption: no export-compliance
+        # question at each upload.
+        ITSAppUsesNonExemptEncryption: false
+        # A home server by its LAN name (reeltinee.local) over plain http; the
+        # internet stays HTTPS-only.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        # The same ID as the iPhone and iPad app: one App Store record for all three
+        # (universal purchase).
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.reeltinee.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: App Icon & Top Shelf Image
+        PRODUCT_NAME: ReeltineeTV
+  # Tests (scripts/test.sh): unit tests hosted in each app, which then runs
+  # against its canned server (Shared/UITestServer.swift), and UI tests.
+  ReeltineeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests/ReeltineeTests
+    dependencies:
+      - target: Reeltinee
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.reeltinee.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Reeltinee.app/Reeltinee
+        BUNDLE_LOADER: $(TEST_HOST)
+  ReeltineeTVTests:
+    type: bundle.unit-test
+    platform: tvOS
+    sources:
+      - Tests/ReeltineeTests
+    dependencies:
+      - target: Reeltinee TV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.reeltinee.app.tvtests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/ReeltineeTV.app/ReeltineeTV
+        BUNDLE_LOADER: $(TEST_HOST)
+  ReeltineeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests/ReeltineeUITests
+    dependencies:
+      - target: Reeltinee
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.reeltinee.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Reeltinee
+  ReeltineeTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources:
+      - Tests/ReeltineeTVUITests
+    dependencies:
+      - target: Reeltinee TV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.reeltinee.app.tvuitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Reeltinee TV
+schemes:
+  Reeltinee:
+    build:
+      targets:
+        Reeltinee: all
+    test:
+      gatherCoverageData: true
+      targets:
+        - ReeltineeTests
+        - ReeltineeUITests
+  Reeltinee TV:
+    build:
+      targets:
+        Reeltinee TV: all
+    test:
+      gatherCoverageData: true
+      targets:
+        - ReeltineeTVTests
+        - ReeltineeTVUITests
