@@ -41,6 +41,7 @@ jobs:
           xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
           sudo xcode-select -s "$xcode"
           xcodebuild -version
+          echo "::notice title=Xcode::picked $(xcodebuild -version | tr '\n' ' '); available: $(ls -d /Applications/Xcode_*.app | xargs -n1 basename | tr '\n' ' ')"
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate the project
