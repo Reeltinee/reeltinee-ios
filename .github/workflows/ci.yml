@@ -18,7 +18,8 @@ concurrency:
 
 jobs:
   apps:
-    runs-on: macos-latest
+    # GitHub's Xcode 27 image (Apple Silicon, macOS 27); macos-latest stops at Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -69,5 +70,13 @@ jobs:
           TESTS: ${{ matrix.tests }}
         run: |
           set -o pipefail
+          status=0
           xcodebuild test -project Reeltinee.xcodeproj -scheme "$SCHEME" -destination "$DEST" \
-            -only-testing:"$TESTS" CODE_SIGNING_ALLOWED=NO | tail -n 200
+            -only-testing:"$TESTS" CODE_SIGNING_ALLOWED=NO > xcodebuild.log 2>&1 || status=$?
+          tail -n 200 xcodebuild.log
+          if [ "$status" != 0 ]; then
+            # The failing lines as annotations, readable on the run's page without the log.
+            grep -E 'error:|: failed|\*\* (TEST|BUILD) FAILED|Testing failed|Fatal' xcodebuild.log \
+              | sort -u | head -n 30 | sed 's/%/%25/g; s/^/::error title=xcodebuild::/'
+          fi
+          exit "$status"
