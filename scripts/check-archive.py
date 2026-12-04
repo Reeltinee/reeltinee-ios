@@ -1,7 +1,7 @@
 """Checks a Reeltinee .xcarchive for what App Store Connect rejects or asks
 about at upload, before there is an account to upload to (scripts/archive.sh).
 
-    python3 -I scripts/check-archive.py build/archives/Reeltinee-ios.xcarchive ios 20261128.1530
+    python3 -I scripts/check-archive.py build/archives/Reeltinee-ios.xcarchive ios 261128.1530
 
 Exits 1 with every failure listed. Checks:
 - the bundle ID, version and build number, and that the build number is
@@ -69,6 +69,10 @@ def main():
     (ok if version == want_version and re.fullmatch(r"\d+(\.\d+){0,2}", version) else fail)(
         f"CFBundleShortVersionString = {version!r} (project.yml MARKETING_VERSION {want_version!r})")
     (ok if re.fullmatch(r"\d+(\.\d+){0,2}", build) else fail)(f"build number {build!r} is one to three integers")
+    # Google Cast aborts the app when a part of CFBundleVersion has more than six
+    # digits (TestFlight build 20261201.1635); the TV app gets the same scheme.
+    (ok if all(len(p) <= 6 for p in build.split(".")) else fail)(
+        f"every part of build number {build!r} has at most six digits (Google Cast)")
 
     if platform == "ios":
         expect("UIDeviceFamily", [1, 2])

@@ -12,6 +12,8 @@ import SwiftUI
 struct PlayOnButton: View {
     @ObservedObject private var cast = Cast.shared
     @ObservedObject private var airPlay = AirPlayRoute.shared
+    /// In a round plate, as the iPhone player's top row.
+    var round = false
     let action: () -> Void
 
     var body: some View {
@@ -23,6 +25,12 @@ struct PlayOnButton: View {
                         .foregroundStyle(Color.cream)
                         .frame(width: 32, height: 32)
                         .background(Color(uiColor: .systemBlue), in: Circle())
+                } else if round {
+                    Image(systemName: "airplayvideo")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(airPlay.name != nil ? Color(uiColor: .systemBlue) : .white)
+                        .frame(width: 40, height: 40)
+                        .background(Color(white: 0.32).opacity(0.55), in: Circle())
                 } else {
                     Image(systemName: "airplayvideo")
                         .font(.brand(.title3, .semibold))
@@ -55,7 +63,7 @@ struct PlayOnSheet: View {
                     } label: {
                         PlayOnRow(icon: "iphone", title: "This iPhone", checked: !cast.connected)
                     }
-                    // Titles in the text colour, as the AirPlay row's (no
+                    // Titles in the text color, as the AirPlay row's (no
                     // Button) is: List tints a Button's label.
                     .tint(.primary)
                 }

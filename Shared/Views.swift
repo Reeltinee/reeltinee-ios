@@ -1,4 +1,5 @@
 import AetherEngine
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct RootView: View {
@@ -22,7 +23,7 @@ struct RootView: View {
             }
         }
         // A new theme, or Increase Contrast turned on or off, rebuilds the
-        // screens, so every colour reads it (Theme.swift).
+        // screens, so every color reads it (Theme.swift).
         .id("\(themes.theme.rawValue)-\(themes.increasedContrast)")
         .font(.ui())
         .foregroundStyle(Color.cream)
@@ -58,6 +59,8 @@ struct PairingView: View {
     @State private var code: String?
     @State private var error: String?
     @State private var showServers = false
+    /// What the iPhone that found the server said of the code.
+    @State private var helperNote: String?
 
     private var deviceKind: String {
         #if os(tvOS)
@@ -86,10 +89,22 @@ struct PairingView: View {
                         .frame(maxWidth: Self.ticketWidth)
                     if let pairURL {
                         #if os(tvOS)
-                        // The short address to type, and the code on the ticket above.
-                        Text("On your phone or computer, open \(pairURL.host() ?? "your server")/pair and enter the code.")
-                            .foregroundStyle(Color.creamMuted)
-                            .multilineTextAlignment(.center)
+                        if let helper = model.pairingHelper {
+                            Text(helperNote ?? "Approve on \(helper.name).")
+                                .font(.brand(.headline))
+                                .multilineTextAlignment(.center)
+                        }
+                        // A phone's camera opens the server's approval page with the code
+                        // filled in; or the short address to type, and the code above.
+                        HStack(alignment: .center, spacing: 48) {
+                            QRCode(text: pairURL.absoluteString)
+                                .frame(width: 260, height: 260)
+                                .accessibilityLabel("A QR code that opens \(pairURL.host() ?? "your server")/pair with this code")
+                            Text("Scan with your phone\u{2019}s camera, or open \(pairURL.host() ?? "your server")/pair on any signed-in device and enter the code.")
+                                .foregroundStyle(Color.creamMuted)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: 520, alignment: .leading)
+                        }
                         #else
                         Link(destination: pairURL) {
                             Text("Approve in Safari")
@@ -131,7 +146,27 @@ struct PairingView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .task(id: model.server) { await pair() }
+        .task(id: code) { await askHelper() }
         .sheet(isPresented: $showServers) { ServerPicker() }
+    }
+
+    /// A TV set up from an iPhone sends it the code; the phone approves it
+    /// over the server's API, and the poll below signs the TV in.
+    private func askHelper() async {
+        #if os(tvOS)
+        guard let code, let helper = model.pairingHelper, URL(string: model.server)?.host() == helper.host else { return }
+        helperNote = nil
+        let reply = await PhonePairing.send(LocalDiscovery.PairRequest(code: code, device: deviceName()), to: helper.endpoint)
+        guard !Task.isCancelled else { return }
+        switch reply {
+        case .some(let r) where r.approved:
+            helperNote = "Approved on \(helper.name). Signing in\u{2026}"
+        case .some(let r):
+            helperNote = r.message ?? "Not approved on \(helper.name)."
+        case .none:
+            helperNote = "\(helper.name) didn\u{2019}t answer. Scan the code or enter it on another device."
+        }
+        #endif
     }
 
     #if os(tvOS)
@@ -175,13 +210,39 @@ struct PairingView: View {
             }
             PendingPairing.current = nil
             code = nil
-            error = "The code expired."
+            error = Self.expired
         } catch is CancellationError {
+            // Leaving the sign-in screen ends the code: it lasts only while
+            // it's on screen (owner). On iPhone the
+            // trip to Safari keeps it; choosing another server doesn't.
+            #if os(tvOS)
+            let leaving = true
+            #else
+            let leaving = PendingPairing.current.map { $0.server != model.server } ?? false
+            #endif
+            if leaving, let p = PendingPairing.current {
+                PendingPairing.current = nil
+                Task { await client.pairCancel(secret: p.start.deviceSecret) }
+            }
         } catch {
+            // A pairing the server refused (unknown, used, expired, or the
+            // account can't sign in) is dead: Try again starts a new one
+            // rather than polling it until its deadline. Anything else (a
+            // busy or failing server) keeps the code, which may be approved.
+            if case ClientError.server(let status, _, _) = error, [403, 404, 410].contains(status) {
+                PendingPairing.current = nil
+            }
             code = nil
-            self.error = error.localizedDescription
+            if case ClientError.server(_, "pairing_expired", _) = error {
+                self.error = Self.expired
+            } else {
+                self.error = error.localizedDescription
+            }
         }
     }
+
+    /// An expired code says exactly that, and how to get a new one (owner).
+    static let expired = "The code expired. Choose Try again for a new code, then enter it on your phone or computer."
 
     /// Connection errors a trip to Safari and back can cause.
     private static let transient: Set<URLError.Code> = [
@@ -213,6 +274,8 @@ struct ServerEntryView: View {
     @State private var address = ""
     @State private var problem: String?
     @State private var checking = false
+    /// Reeltinee servers, and iPhones on Set Up Apple TV, on this network: chosen with a click, no typing. Apple TV only.
+    @StateObject private var nearby = LocalServerBrowser()
 
     var body: some View {
         GeometryReader { geo in
@@ -227,10 +290,40 @@ struct ServerEntryView: View {
                         Wordmark(height: Self.wordmark)
                         Text("Every day\u{2019}s a matinee.")
                             .eyebrowStyle()
-                        Text("Reeltinee plays from your own Reeltinee server. Enter its address to sign in.")
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(Color.creamMuted)
-                            .frame(maxWidth: 560)
+                        if !nearby.found.isEmpty {
+                            Text("On your network")
+                                .eyebrowStyle()
+                            ForEach(nearby.found) { found in
+                                Button { choose(found) } label: {
+                                    VStack(spacing: 4) {
+                                        Text(found.kind == .phone ? "From \(found.name)" : found.name)
+                                        Text(found.host)
+                                            .font(.brand(.footnote))
+                                            .foregroundStyle(Color.creamMuted)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(PillButtonStyle(fill: true))
+                                .frame(maxWidth: 560)
+                                .disabled(checking)
+                            }
+                            Text("Or enter your server\u{2019}s address.")
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(Color.creamMuted)
+                                .frame(maxWidth: 560)
+                        } else {
+                            Text("Reeltinee plays from your own Reeltinee server. Enter its address to sign in.")
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(Color.creamMuted)
+                                .frame(maxWidth: 560)
+                            #if os(tvOS)
+                            Text("Or open Reeltinee on your iPhone, go to Settings \u{203A} Set Up Apple TV, and it shows up here.")
+                                .font(.brand(.footnote))
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(Color.creamMuted)
+                                .frame(maxWidth: 560)
+                            #endif
+                        }
                         ServerAddressField(address: $address)
                             .frame(maxWidth: 560)
                             .onSubmit(connect)
@@ -251,6 +344,23 @@ struct ServerEntryView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .ignoresSafeArea(edges: .top)
+        }
+        #if os(tvOS)
+        // Only the TV looks: on a phone the browser would ask for Local
+        // Network access on the very first screen, for a list it rarely needs.
+        .onAppear { nearby.start() }
+        .onDisappear { nearby.stop() }
+        #endif
+    }
+
+    private func choose(_ found: LocalDiscovery.Found) {
+        checking = true
+        Task {
+            model.pairingHelper = found.kind == .phone ? found : nil
+            problem = ServerChoiceText.problem(await model.setServer(found.url),
+                                               notAnAddress: "\(found.name) announced an address Reeltinee can\u{2019}t use.")
+            if problem != nil { model.pairingHelper = nil }
+            checking = false
         }
     }
 
@@ -322,7 +432,7 @@ struct ServerUnsupportedView: View {
 }
 
 /// A server address: a web address keyboard, no capitals or corrections.
-/// On its own (first run) it's a raised box in the theme's colours, as
+/// On its own (first run) it's a raised box in the theme's colors, as
 /// tall as the Continue button under it; in a Form row it's plain.
 struct ServerAddressField: View {
     @Binding var address: String
@@ -466,11 +576,66 @@ struct PlayerView: View {
     /// Select's sound and captions dialog.
     @State private var showTracks = false
     #else
-    @State private var showPlayOn = false
+    /// The settings sheet (Audio, Subtitles, Save data, Play on) or Play on's.
+    @State private var sheet: PlayerSheet?
+    /// The sheet's audio and subtitle picks for this channel.
+    @State private var picks = TrackPicks()
+    /// What's on and next, for the detail line.
+    @State private var nowNext: NowNext?
     #endif
 
     var body: some View {
         #if os(tvOS)
+        if native {
+            nativeScreen
+        } else {
+            surfaceScreen
+        }
+        #else
+        screen
+        #endif
+    }
+
+    #if os(tvOS)
+    /// Live TV on the Apple TV's own player (NativePlayer.swift). A catch-up program's timeline is the server's, and the
+    /// software route has no AVPlayer: those keep the surface.
+    private var native: Bool {
+        player.catchup == nil && !player.remote && NativeTransport.available(engine)
+    }
+
+    private var nativeScreen: some View {
+        ZStack {
+            NativePlayer(engine: player.engine, transport: transport)
+                .ignoresSafeArea()
+            status.allowsHitTesting(false)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .accessibilityIdentifier("live.player")
+        .onExitCommand { player.close() }
+    }
+
+    private var transport: NativeTransport {
+        let channel = player.channel
+        let name = [channel?.numberText, channel?.title].compactMap { $0 }.joined(separator: "  ")
+        return NativeTransport(
+            title: channel?.now?.title ?? channel?.title ?? "",
+            subtitle: channel?.now == nil ? nil : name,
+            summary: channel?.now?.description,
+            menus: { [engine] in NativeMenus.tracks(engine) },
+            actions: { [engine] in NativeMenus.jumpToLive(engine).map { [$0] } ?? [] },
+            channels: player.lineup,
+            current: channel?.ref,
+            tune: { [player] in
+                guard let client = player.client else { return }
+                player.play($0, client: client)
+            },
+            step: { [player] in player.step($0) },
+            paused: { [player] in player.noteViewerPause($0) },
+            overlay: AnyView(Captions(engine: player.engine, lifted: false))
+        )
+    }
+
+    private var surfaceScreen: some View {
         // A button so select reaches it (sound and captions, as the film
         // player's settings); it holds the remote's focus, which would
         // otherwise stay with the guide behind.
@@ -491,13 +656,13 @@ struct PlayerView: View {
         .onPlayPauseCommand { player.togglePause(); chrome = true; scheduleHide() }
         .onExitCommand { player.close() }
         .onMoveCommand { direction in
-            // Live: up and down change channel. Catch-up: left and right skip
-            // 10 s, up and down 5 minutes; presses in a row add up.
+            // Live: up and down change channel. Catch-up: left skips back 10 s,
+            // right ahead 30 s, up and down 5 minutes; presses in a row add up.
             switch (direction, player.catchup == nil) {
             case (.up, true): player.step(1)
             case (.down, true): player.step(-1)
             case (.left, false): player.skip(-10)
-            case (.right, false): player.skip(10)
+            case (.right, false): player.skip(30)
             case (.up, false): player.skip(300)
             case (.down, false): player.skip(-300)
             default: break
@@ -505,10 +670,8 @@ struct PlayerView: View {
             chrome = true
             scheduleHide()
         }
-        #else
-        screen
-        #endif
     }
+    #endif
 
     private var screen: some View {
         ZStack {
@@ -520,54 +683,13 @@ struct PlayerView: View {
                 Color.black.opacity(0.5).ignoresSafeArea()
                 ProgressView().tint(.white)
             }
-            if player.showsCover {
-                VStack(spacing: 16) {
-                    if player.message == nil { ProgressView().tint(.white) }
-                    if let message = player.message {
-                        Text(message).foregroundStyle(.white).multilineTextAlignment(.center).padding()
-                    } else if player.reconnecting {
-                        Text("Reconnecting to \(player.channel?.title ?? "the channel")…")
-                            .font(.brand(.footnote)).foregroundStyle(.white.opacity(0.8))
-                    }
-                }
-            } else if player.reconnecting {
-                // The last picture stays, dimmed, with word that the channel is coming back.
-                Color.black.opacity(0.35).ignoresSafeArea()
-                VStack {
-                    HStack(spacing: 10) {
-                        ProgressView().tint(.white)
-                        Text("Reconnecting…").font(.brand(.footnote))
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.black.opacity(0.6), in: Capsule())
-                    .foregroundStyle(.white)
-                    #if os(tvOS)
-                    // Top right, clear of the channel banner on the left.
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.top, 60)
-                    .padding(.horizontal, 60)
-                    #else
-                    .padding(.top, 40)
-                    #endif
-                    Spacer()
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Reconnecting to the channel")
-            } else if let message = player.message {
-                VStack {
-                    Spacer()
-                    Text(message).font(.brand(.footnote)).padding(10)
-                        .background(.black.opacity(0.6), in: Capsule())
-                        .foregroundStyle(.white)
-                        .padding(.bottom, 40)
-                }
-            }
+            status
             #if os(iOS)
             Captions(engine: player.engine, lifted: chrome)
-            CastStatus(playOn: { showPlayOn = true })
+            CastStatus(playOn: { sheet = .playOn })
             if chrome { controls }
             #else
-            Captions(engine: player.engine, lifted: chrome && player.catchup != nil)
+            Captions(engine: player.engine, lifted: chrome)
             if chrome { banner }
             #endif
         }
@@ -591,7 +713,17 @@ struct PlayerView: View {
         }
         .statusBarHidden(!chrome)
         // On the player, not the top bar: the bar hides under an open sheet.
-        .sheet(isPresented: $showPlayOn) { PlayOnSheet() }
+        .sheet(item: $sheet) { which in
+            if which == .playOn {
+                PlayOnSheet()
+            } else {
+                EnginePlayerSheet(engine: player.engine, picks: $picks,
+                                  muted: Binding(get: { player.muted }, set: { if $0 != player.muted { player.toggleMute() } }),
+                                  playOn: { sheet = .playOn }, atSubtitles: which == .subtitles)
+            }
+        }
+        .task(id: player.channel?.ref) { await followNowNext() }
+        .onChange(of: player.channel?.ref) { picks = TrackPicks() }
         #endif
         .onAppear { scheduleHide() }
         .onChange(of: player.channel?.ref) {
@@ -600,271 +732,166 @@ struct PlayerView: View {
         }
     }
 
-    /// The program line under the channel: "↺" and the past program, or what's on now.
-    private var programmeLine: String? {
-        if let p = player.catchup { return "↺ \(p.title)" }
-        return player.channel?.now?.title
-    }
-
-    /// That program's poster, small beside the channel and program lines;
-    /// nothing when the server has no image for it.
+    /// The cover while the channel starts, word that it is reconnecting,
+    /// and a message over the picture.
     @ViewBuilder
-    private func programmePoster(height: CGFloat) -> some View {
-        let path = player.catchup != nil ? player.catchup?.image : player.channel?.now?.image
-        if let path, let client = player.client {
-            ArtworkImage(path: path, client: client, maxPixels: 300)
-                .frame(width: height * 2 / 3, height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .accessibilityHidden(true)
-        }
-    }
-
-    private static func clock(_ seconds: Double) -> String { Format.clock(seconds) }
-
-    /// Where a catch-up program is, redrawn every half second.
-    private func timeline() -> some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-            let duration = max(player.duration, 1)
-            let position = min(player.position, duration)
-            HStack(spacing: 12) {
-                Text(Self.clock(position)).monospacedDigit()
-                #if os(iOS)
-                // Every change goes to the player, which waits for the drag to
-                // settle; nothing hangs on the slider reporting the drag's end.
-                Slider(value: Binding(get: { position }, set: { player.seek(to: $0) }), in: 0...duration,
-                       onEditingChanged: { _ in scheduleHide() })
-                .tint(Color.reeltineeProgress)
-                #else
-                ProgressView(value: position, total: duration).tint(Color.reeltineeProgress)
-                #endif
-                Text("-" + Self.clock(duration - position)).monospacedDigit()
+    private var status: some View {
+        if player.showsCover {
+            VStack(spacing: 16) {
+                if player.message == nil { ProgressView().tint(.white) }
+                if let message = player.message {
+                    Text(message).foregroundStyle(.white).multilineTextAlignment(.center).padding()
+                } else if player.reconnecting {
+                    Text("Reconnecting to \(player.channel?.title ?? "the channel")…")
+                        .font(.brand(.footnote)).foregroundStyle(.white.opacity(0.8))
+                }
             }
-            .font(.brand(.footnote))
+        } else if player.reconnecting {
+            // The last picture stays, dimmed, with word that the channel is coming back.
+            Color.black.opacity(0.35).ignoresSafeArea()
+            VStack {
+                HStack(spacing: 10) {
+                    ProgressView().tint(.white)
+                    Text("Reconnecting…").font(.brand(.footnote))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(.black.opacity(0.6), in: Capsule())
+                .foregroundStyle(.white)
+                #if os(tvOS)
+                // Top right, clear of the channel banner on the left.
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 60)
+                .padding(.horizontal, 60)
+                #else
+                .padding(.top, 40)
+                #endif
+                Spacer()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Reconnecting to the channel")
+        } else if let message = player.message {
+            VStack {
+                Spacer()
+                Text(message).font(.brand(.footnote)).padding(10)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .foregroundStyle(.white)
+                    .padding(.bottom, 40)
+            }
         }
     }
 
     #if os(tvOS)
-    /// The channel and what's on, for a few seconds after a change; for
-    /// catch-up also where the program is.
+    /// The tvOS transport bar's look where the native player can't be used
+    /// (a catch-up program, the software route): the program over the
+    /// channel, and where the program is. No hints.
     private var banner: some View {
-        VStack {
-            HStack(spacing: 20) {
-                if let number = player.channel?.numberText {
-                    Text(number).font(.brand(.title2, .bold)).monospacedDigit()
-                }
-                programmePoster(height: 96)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(player.channel?.title ?? "").font(.brand(.headline))
-                    if let line = programmeLine {
-                        Text(line).font(.brand(.callout)).opacity(0.8)
-                    }
-                }
-                .lineLimit(1)
-                Spacer()
-            }
-            .padding(28)
-            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
-            .frame(maxWidth: 900, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Spacer()
-            if player.catchup != nil {
-                VStack(alignment: .leading, spacing: 10) {
-                    timeline()
-                    Text("◀ ▶  10 seconds     ▲ ▼  5 minutes     select  sound and captions")
-                        .font(.brand(.caption)).opacity(0.85)
-                }
-                    .padding(28)
-                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            let channel = player.channel
+            let name = [channel?.numberText, channel?.title].compactMap { $0 }.joined(separator: "  ")
+            if let catchup = player.catchup {
+                TVTransportBar(title: catchup.title, subtitle: name,
+                               position: player.showsCover ? nil : player.position,
+                               duration: player.showsCover ? nil : max(player.duration, 1),
+                               paused: !player.playing)
+            } else if let now = channel?.now {
+                TVTransportBar(title: now.title, subtitle: name, live: true,
+                               position: context.date.timeIntervalSince(now.start),
+                               duration: now.stop.timeIntervalSince(now.start),
+                               paused: !player.playing)
             } else {
-                Text(player.lineup.count > 1 ? "▲ ▼  channels     select  sound and captions"
-                                              : "select  sound and captions")
-                    .font(.brand(.caption)).opacity(0.85)
-                    .padding(.horizontal, 28).padding(.vertical, 16)
-                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                TVTransportBar(title: channel?.title ?? "", live: true, paused: !player.playing)
             }
         }
-        .foregroundStyle(.white)
-        .padding(60)
-        .allowsHitTesting(false)
     }
     #endif
 
     #if os(iOS)
-    /// Apple TV app style: close, title and Play on along the top; channel
-    /// down, pause and channel up in the middle (10 s back and ahead for
-    /// catch-up); the program's bar, the guide, sound and captions along
-    /// the bottom.
+    /// The shared player spec's controls (PhonePlayer.swift): close, Picture in Picture and AirPlay; channel down, back
+    /// 10 s, play/pause, forward 30 s and channel up; the channel's line,
+    /// the program, the live window's scrubber with the LIVE pill (or a
+    /// catch-up program's), Jump to live when behind, Subtitles and Settings.
     private var controls: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button { player.close() } label: {
-                    Image(systemName: "xmark").font(.brand(.title2, .semibold))
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Close")
-                programmePoster(height: 48)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text([player.channel?.numberText, player.channel?.title].compactMap { $0 }.joined(separator: "  "))
-                        .font(.brand(.headline))
-                    if let line = programmeLine {
-                        Text(line).font(.brand(.footnote)).opacity(0.8)
-                    }
-                }
-                .lineLimit(1)
-                Spacer()
-                PictureInPictureButton()
-                PlayOnButton { showPlayOn = true }
-            }
-            .padding(.horizontal)
-            .padding(.bottom, 24)
-            .background(LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea())
-            Spacer()
-            transport
-            Spacer()
-            VStack(spacing: 14) {
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            let window = player.liveWindow
+            let behind = window.map { !$0.atEdge } ?? false
+            PhonePlayerControls(
+                title: heading,
+                detail: detailLine,
+                showsPlayback: !player.showsCover,
+                subtitlesOn: player.engine.activeSubtitleTrackIndex != nil,
+                close: { player.close() },
+                playOn: { sheet = .playOn },
+                sheet: { sheet = $0; scheduleHide() },
+                jumpToLive: behind ? { player.jumpToLive(); scheduleHide() } : nil
+            ) {
                 if player.catchup != nil {
-                    timeline()
+                    PhoneTransport(playing: player.playing, waiting: player.seekWaiting,
+                                   back: { player.skip(-10); scheduleHide() },
+                                   playPause: { player.togglePause(); scheduleHide() },
+                                   forward: { player.skip(30); scheduleHide() })
                 } else {
-                    liveBar()
+                    let step = player.lineup.count > 1
+                    PhoneTransport(playing: player.playing, canSkip: window != nil,
+                                   back: { player.skipLive(-10); scheduleHide() },
+                                   playPause: { player.togglePause(); scheduleHide() },
+                                   forward: { player.skipLive(30); scheduleHide() },
+                                   channelDown: step ? { player.step(-1) } : nil,
+                                   channelUp: step ? { player.step(1) } : nil,
+                                   live: true)
                 }
-                HStack(spacing: 28) {
-                    Button { player.close() } label: {
-                        Label("Guide", systemImage: "list.bullet.rectangle")
-                    }
-                    Spacer()
-                    soundButton
-                    captionsButton
-                }
-                .font(.brand(.title3))
-                .labelStyle(.titleAndIcon)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .padding(.bottom, 12)
-            .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea())
-        }
-        .foregroundStyle(.white)
-    }
-
-    /// Channel down, pause, channel up; for catch-up 10 s back and ahead.
-    private var transport: some View {
-        HStack(spacing: 56) {
-            if player.catchup == nil {
-                transportButton("backward.end.fill", label: "Channel down") { player.step(-1) }
-                    .disabled(player.lineup.count < 2)
-            } else {
-                transportButton("gobackward.10", label: "Back 10 seconds") { player.skip(-10) }
-            }
-            Button { player.togglePause(); scheduleHide() } label: {
-                Image(systemName: player.playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 44))
-                    .frame(width: 88, height: 88)
-            }
-            .accessibilityLabel(player.playing ? "Pause" : "Play")
-            // The seek spinner sits where this button does.
-            .opacity(player.showsCover || player.seekWaiting ? 0 : 1)
-            .disabled(player.seekWaiting)
-            if player.catchup == nil {
-                transportButton("forward.end.fill", label: "Channel up") { player.step(1) }
-                    .disabled(player.lineup.count < 2)
-            } else {
-                transportButton("goforward.10", label: "Ahead 10 seconds") { player.skip(10) }
-            }
-        }
-    }
-
-    private func transportButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button { action(); scheduleHide() } label: {
-            Image(systemName: symbol).font(.system(size: 28)).frame(width: 60, height: 60)
-        }
-        .accessibilityLabel(label)
-    }
-
-    /// LIVE and how far through its program the channel is.
-    private func liveBar() -> some View {
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            HStack(spacing: 10) {
-                Text("● LIVE").font(.brand(.caption, .bold))
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(.red, in: Capsule())
-                if let now = player.channel?.now, now.stop > now.start {
-                    Text(now.start, format: .dateTime.hour().minute()).monospacedDigit()
-                    ProgressView(value: min(max(context.date.timeIntervalSince(now.start), 0), now.stop.timeIntervalSince(now.start)),
-                                 total: now.stop.timeIntervalSince(now.start))
-                        .tint(.white)
-                    Text(now.stop, format: .dateTime.hour().minute()).monospacedDigit()
+            } scrubber: {
+                if player.catchup != nil {
+                    // Every change goes to the player, which waits for the
+                    // drag to settle; nothing hangs on the slider reporting the drag's end.
+                    PhoneScrubber(position: player.position, duration: player.duration,
+                                  seek: { player.seek(to: $0) }, editing: { _ in scheduleHide() })
                 } else {
-                    Spacer()
+                    PhoneLiveScrubber(window: window, slotStart: now?.start,
+                                      seek: { player.seekLive(to: $0) }, editing: { _ in scheduleHide() })
                 }
             }
-            .font(.brand(.footnote))
         }
     }
 
-    /// Mute; with more than one sound track, a menu that also picks the track.
-    @ViewBuilder private var soundButton: some View {
-        let icon = player.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
-        if player.engine.audioTracks.count > 1 {
-            Menu {
-                Button(player.muted ? "Sound on" : "Mute") { player.toggleMute() }
-                Section("Sound") {
-                    ForEach(player.engine.audioTracks) { track in
-                        Button { player.engine.selectAudioTrack(index: track.id) } label: {
-                            if track.id == player.engine.activeAudioTrackIndex {
-                                Label(Self.trackName(track, audio: true), systemImage: "checkmark")
-                            } else {
-                                Text(Self.trackName(track, audio: true))
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: icon).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Sound")
+    /// What's on now: the server's latest word, else the guide's.
+    private var now: Programme? {
+        if let n = nowNext, n.channel.ref == player.channel?.ref, let p = n.now, p.stop > Date() { return p }
+        return player.channel?.now
+    }
+
+    /// The program, else the channel.
+    private var heading: String {
+        player.catchup?.title ?? now?.title ?? player.channel?.title ?? ""
+    }
+
+    /// "11 News · 7:00 – 8:00 PM · next The Late Show"; a catch-up program
+    /// has its channel and its own slot.
+    private var detailLine: String? {
+        let channel = [player.channel?.numberText, player.channel?.title].compactMap { $0 }.joined(separator: " ")
+        let line: [String?]
+        if let p = player.catchup {
+            line = [channel, Self.slot(p)]
         } else {
-            Button { player.toggleMute(); scheduleHide() } label: {
-                Image(systemName: icon).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(player.muted ? "Sound on" : "Mute")
+            let next = nowNext?.channel.ref == player.channel?.ref ? nowNext?.next : nil
+            line = [channel, now.map(Self.slot), next.map { "next " + $0.title }]
         }
+        let text = line.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return text.isEmpty ? nil : text
     }
 
-    /// Captions off or one of the stream's caption tracks; dimmed when it has none.
-    private var captionsButton: some View {
-        Menu {
-            Button {
-                player.engine.clearSubtitle()
-            } label: {
-                if player.engine.activeSubtitleTrackIndex == nil {
-                    Label("Off", systemImage: "checkmark")
-                } else {
-                    Text("Off")
-                }
-            }
-            ForEach(player.engine.subtitleTracks) { track in
-                Button { player.engine.selectSubtitleTrack(index: track.id) } label: {
-                    if track.id == player.engine.activeSubtitleTrackIndex {
-                        Label(Self.trackName(track), systemImage: "checkmark")
-                    } else {
-                        Text(Self.trackName(track))
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: player.engine.activeSubtitleTrackIndex == nil ? "captions.bubble" : "captions.bubble.fill")
-                .frame(width: 44, height: 44)
-        }
-        .disabled(player.engine.subtitleTracks.isEmpty)
-        .opacity(player.engine.subtitleTracks.isEmpty ? 0.4 : 1)
-        .accessibilityLabel("Captions")
+    private static func slot(_ p: Programme) -> String {
+        p.start.formatted(date: .omitted, time: .shortened) + " – " + p.stop.formatted(date: .omitted, time: .shortened)
     }
 
-    private static func trackName(_ track: TrackInfo, audio: Bool = false) -> String {
-        TrackName.of(track, audio: audio)
+    /// Asks the server what's on and next, again as each program ends.
+    private func followNowNext() async {
+        nowNext = nil
+        guard let ref = player.channel?.ref, let client = player.client else { return }
+        while !Task.isCancelled {
+            if let n = try? await client.nowNext(ref) { nowNext = n }
+            let ends = nowNext?.now?.stop.timeIntervalSinceNow ?? 300
+            try? await Task.sleep(for: .seconds(min(max(ends + 2, 30), 900)))
+        }
     }
     #endif
 
@@ -926,5 +953,31 @@ private struct Captions: View {
                 .allowsHitTesting(false)
             }
         }
+    }
+}
+
+/// A QR code of `text`, dark on light with its quiet zone, drawn sharp at
+/// any size (CoreImage, on iOS and tvOS).
+struct QRCode: View {
+    let text: String
+
+    var body: some View {
+        if let image = Self.image(text) {
+            Image(uiImage: image)
+                .interpolation(.none)
+                .resizable()
+                .scaledToFit()
+                .padding(14)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    static func image(_ text: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
+              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }

@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    # Release builds get YYYYMMDD.HHMM (UTC) from scripts/archive.sh.
+    MARKETING_VERSION: "1.0.1"
+    # Release and test builds get YYMMDD.HHMM (UTC) from scripts/build-number.sh.
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
@@ -49,7 +49,7 @@ targets:
           UIColorName: LaunchInk
         # Dark only (Branding/UI-MOTIF.md).
         UIUserInterfaceStyle: Dark
-        # The brand's fonts, SIL OFL 1.1 (Support/Shared/Fonts, licences beside them).
+        # The brand's fonts, SIL OFL 1.1 (Support/Shared/Fonts, licenses beside them).
         UIAppFonts: &fonts
           - BarlowCondensed-Medium.ttf
           - BarlowCondensed-SemiBold.ttf
@@ -64,9 +64,10 @@ targets:
         UISupportedInterfaceOrientations~ipad:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
            UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSLocalNetworkUsageDescription: Reeltinee connects to your Reeltinee server and finds Cast devices to play on.
-        # Cast discovery, and the Default Media Receiver's own service.
-        NSBonjourServices: [_googlecast._tcp, _CC1AD845._googlecast._tcp]
+        NSLocalNetworkUsageDescription: Reeltinee connects to your Reeltinee server, finds Cast devices to play on, and lets your Apple TV sign in from this device.
+        # Cast discovery, the Default Media Receiver's own service, and Set Up
+        # Apple TV's announcement.
+        NSBonjourServices: [_googlecast._tcp, _CC1AD845._googlecast._tcp, _reeltinee._tcp]
         # Only HTTPS and Apple's own encryption: no export-compliance
         # question at each upload.
         ITSAppUsesNonExemptEncryption: false
@@ -105,8 +106,10 @@ targets:
           UIColorName: LaunchInk
         UIUserInterfaceStyle: Dark
         UIAppFonts: *fonts
-        # A server on the home network (reeltinee.local, a LAN address).
-        NSLocalNetworkUsageDescription: Reeltinee connects to your Reeltinee server on your network.
+        # A server on the home network (reeltinee.local, a LAN address), and
+        # Reeltinee servers and iPhones announcing one.
+        NSLocalNetworkUsageDescription: Reeltinee finds and connects to your Reeltinee server on your network, and to an iPhone helping it sign in.
+        NSBonjourServices: [_reeltinee._tcp]
         # Trailers open in the YouTube app; canOpenURL needs the scheme listed.
         LSApplicationQueriesSchemes: [youtube]
         # Only HTTPS and Apple's own encryption: no export-compliance
@@ -156,6 +159,7 @@ targets:
     platform: iOS
     sources:
       - Tests/ReeltineeUITests
+      - Tests/UITestsShared
     dependencies:
       - target: Reeltinee
     settings:
@@ -168,6 +172,7 @@ targets:
     platform: tvOS
     sources:
       - Tests/ReeltineeTVUITests
+      - Tests/UITestsShared
     dependencies:
       - target: Reeltinee TV
     settings:

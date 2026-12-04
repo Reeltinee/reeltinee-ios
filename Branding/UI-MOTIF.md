@@ -19,21 +19,22 @@ Tagline: **Every day's a matinee.**
 
 | Asset | File | Use |
 |---|---|---|
-| Wordmark on dark | `kit/logos/wordmark-dark.svg` | App headers, onboarding, web header |
-| Wordmark on light | `kit/logos/wordmark-light.svg` | Web and marketing on cream |
-| Wordmark, Sunset | `kit/logos/wordmark-sunset.svg` | Headers in the Sunset theme |
-| Marquee R | `kit/logos/marquee-r.svg` | Avatar or placeholder, loading, about screen |
-| Marquee R, one colour | `kit/logos/marquee-r-mono.svg` | Favicon at 16–32 px, template images, watermark |
+| Wordmark on dark | `assets/logos/wordmark-dark.svg` | App headers, onboarding, web header |
+| Wordmark on light | `assets/logos/wordmark-light.svg` | Web and marketing on cream |
+| Wordmark, Sunset | `assets/logos/wordmark-sunset.svg` | Headers in the Sunset theme |
+| Marquee R | `assets/logos/marquee-r.svg` | Avatar or placeholder, loading, about screen |
+| Marquee R, one color | `assets/logos/marquee-r-mono.svg` | Favicon at 16–32 px, template images, watermark |
 
 - Always use the artwork files, never live text. The script is outlined Lobster Two; never set
   Lobster Two as live text.
 - The name has one R: the marquee R replaces the R of "Reeltinee". It must never read "RReeltinee".
 - Clear space around the logo is at least the height of one bulb row (about 1/8 of the R's height).
-  Minimum wordmark height is 28 pt on iPhone and 56 pt on Apple TV.
-- Don't recolour, stretch, outline, glow or bevel the logo, and don't put it on film art without a
+  Minimum wordmark height is 28 pt on iPhone and 56 pt on Apple TV. Use the `-small`
+  wordmark and standalone R when the R’s 240-unit view box renders at 87 px wide or less.
+- Don't recolor, stretch, outline, glow or bevel the logo, and don't put it on film art without a
   scrim.
 
-## 3. Colour tokens
+## 3. Color tokens
 
 The apps are **dark only** and come in two themes. **Mid-Century Modern** is the default and
 **Sunset Matinee** the alternative; both use the same layout and features. Light values are for
@@ -108,14 +109,14 @@ a failure.
 
 ## 4. Type
 
-| Role | Family | Weights | Licence | Where |
+| Role | Family | Weights | License | Where |
 |---|---|---|---|---|
 | Display | Barlow Condensed | 500, 600, 700 | SIL OFL 1.1 | Hero titles, section headers, "NOW SHOWING" eyebrows (tracked caps), pairing codes |
 | Interface | DM Sans | 400, 500, 700 | SIL OFL 1.1 | Everything you read: body, metadata, buttons, lists, settings |
 | Logo | Lobster Two | (outlined) | SIL OFL 1.1 | Inside the logo artwork only |
 
 - Get the fonts from Google Fonts or their upstream repositories. Ship each font's OFL.txt in the
-  app's acknowledgements, and on the web in the licence page. `tools/fetch-fonts.sh` downloads
+  app's acknowledgments, and on the web in the license page. `tools/fetch-fonts.sh` downloads
   them for the brand build.
 - **iOS and tvOS:** register the fonts and map them to Dynamic Type text styles with
   `UIFontMetrics`, so system text scaling still works. Display maps to `.largeTitle`, `.title`
@@ -169,7 +170,7 @@ The reel (`kit/artwork/reel.svg`) is available for small placeholder icons only.
 | Player overlay | `mockups/screens/iphone-player.png` | System player conventions. The only brand touches are `progress` on the scrubber fill, a cream thumb and the Skip Intro pill in `background`. No motifs. |
 | Settings | `mockups/screens/iphone-settings.png` | Appearance group with two theme cards (selected card: `focus` outline and check). App Icon row offers Mid-Century and Sunset; the icon is a separate setting from the theme. Store both with the app's existing settings mechanism. |
 | Apple TV Home + focus | `mockups/screens/tvos-home-focus-*.png` | Top tab bar (the system one, themed). Focused card: system lift and parallax at about 1.1×, a 5 pt `focus` outline 7 pt outside the card, a deeper shadow, and the title switches from `textMuted` to `text`. Buttons use the system focus with `action` fill when focused. |
-| Web (server UI) | (use the same tokens) | CSS variables from `tokens/reeltinee.json`. A visible 3 px focus ring in `focus`, offset 2 px. The favicon is `marquee-r-mono` or the 32 px icon. |
+| Web (server UI) | (use the same tokens) | CSS variables from `tokens/reeltinee.json`. A visible 3 px focus ring in `focus`, offset 2 px. The favicon is `marquee-r-mono` or the small icon rasterized to 32 px. |
 
 ## 8. App icons
 
@@ -177,7 +178,7 @@ The reel (`kit/artwork/reel.svg`) is available for small placeholder icons only.
 |---|---|---|
 | iOS | `assets/icons/ios-mid-century.svg` (primary), `ios-sunset.svg` (alternate icon) | 1024 px, opaque, square; the OS masks it. Use the `-small` variants at 87 px and below (Spotlight, Settings, notifications). |
 | tvOS | `assets/tvos/<theme>/{back,middle,front}.svg` and PNG exports `-400x240`, `-800x480`, `-1280x768` | Back: drive-in dusk. Middle: sparkles and swoosh. Front: the R. Build the App Icon & Top Shelf brand assets in Xcode from these, then check the parallax on a real Apple TV. |
-| Web | `kit/logos/marquee-r-mono.svg`, `kit/icons/app-mid-century-32.png` | favicon / apple-touch-icon (use the 180 px export of the iOS icon) |
+| Web | `assets/logos/marquee-r-mono.svg`, `assets/icons/ios-mid-century-small.svg` | favicon / apple-touch-icon (use the 180 px export of the iOS icon) |
 
 Top Shelf images: `assets/tvos/topshelf-{standard,wide}.svg`, the back layer's drive-in widened
 with the wordmark on the left. `tools/build_app_assets.py` builds every app catalog (icons, Top
@@ -197,7 +198,8 @@ Shelf, wordmark and launch layers) into reeltinee-ios `Support/`. The launch ani
 
 ```
 tools/fetch-fonts.sh                 # once, needs fontTools
-python3 tools/build_assets.py        # icons, tvOS layers, fix boards
+python3 tools/check_marquee.py       # rim clearance, bulb gaps and pitch
+python3 tools/build_assets.py        # logos, icons, tvOS layers, fix boards
 python3 tools/build_screens.py       # mockups
 tools/render.sh                      # PNGs (rsvg-convert)
 python3 tools/contrast.py            # token contrast table

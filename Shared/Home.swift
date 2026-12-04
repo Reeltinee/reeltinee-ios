@@ -1,15 +1,13 @@
 import SwiftUI
 
 // Home, where the app opens, as the web's Home page (web/src/pages/Home.tsx,
-// web/src/lib/home.ts): a hero that alternates what's on now with library
-// picks, then rows. The hero's first slide is a channel with something on
-// now (played lately on this device, then the server's recent channels,
-// then On now's); then the library's pick and up to two more. Under it
-// "On now" (the server's on_now row, or without it the favorite channels,
-// or with none the channels played lately), then Continue watching, Up
-// next, any "Because you watched" rows, the sources' shelves, Coming soon
-// (titles yet to come out, each poster with its date), Today's pick
-// and Recently added (Home suggests, the Library lists).
+// web/src/lib/home.ts; rows the owner picked on 2026-12-01): the header
+// every tab shares, then Continue Watching (what you were watching, the next
+// episodes, then up to three of your channels live now, one card type),
+// Unfinished series (then Start a series), Your channels, Favorites, Top rated
+// you haven't seen, New films and New episodes. Never "Because you watched"
+// (owner, 2026-11-29). On Apple TV the focused Continue Watching card fills
+// the backdrop above the row.
 
 // MARK: - Tabs
 
@@ -34,8 +32,9 @@ extension EnvironmentValues {
     }
 }
 
-/// The signed-in app: Home, Live TV (the guide), the Library of films and
-/// series, and Settings.
+/// The signed-in app: Home, Live TV (the guide and recordings) and the
+/// Library of films and series; Settings is a tab on Apple TV and opens from
+/// the header's account button on iPhone and iPad.
 struct HomeView: View {
     /// Kept by the scene, so a new theme (which rebuilds the screens) stays on Settings.
     @SceneStorage("tab") private var tab: AppTab = .home
@@ -52,11 +51,19 @@ struct HomeView: View {
             LibraryView()
                 .tabItem { Label("Library", systemImage: "film.stack") }
                 .tag(AppTab.library)
+            #if os(tvOS)
+            // Apple TV keeps Settings in its tab bar; iPhone and iPad open it
+            // from the account button in every tab's header (RootHeader).
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
+            #endif
         }
         .environment(\.selectTab, { tab = $0 })
+        #if os(iOS)
+        // A tab kept from before Settings left the tab bar.
+        .onAppear { if tab == .settings { tab = .home } }
+        #endif
         // Films and episodes play over every tab: Home and the Library both start them.
         .fullScreenCover(isPresented: Binding(
             get: { items.item != nil },
@@ -93,45 +100,41 @@ enum RecentChannels {
 
 // MARK: - Model
 
-/// Home's state: GET /home (favorite channels, continue watching, recently
-/// added), the guide's hidden channels, and what's on each shown channel
-/// from GET /channels/{ref}/now, a dozen at most, asked again as programs end.
+/// Home's state: GET /home (continue watching, up next, favorite and recent
+/// channels, recently added), the guide's hidden channels, and what's on each
+/// shown channel from GET /channels/{ref}/now, asked again as programs end.
 @MainActor
 final class HomeModel: ObservableObject {
-    /// A hero slide: a channel with something on now, or a title from the library.
-    enum Hero: Equatable, Identifiable {
-        case live(Channel, Programme)
-        case title(HeroPick)
-
-        var id: String {
-            switch self {
-            case .live(let c, _): return "live-" + c.ref
-            case .title(let p): return "title-" + p.item.ref
-            }
-        }
-
-        /// What VoiceOver says for the slide: "Live, 11 CBS 11, Thursday Night Football".
-        var spoken: String {
-            switch self {
-            case .live(let c, let p): return "Live, \(LiveFormat.name(c)), \(p.title)"
-            case .title(let p): return "\(p.resuming ? "Continue watching" : "Recently added"), \(p.item.title)"
-            }
-        }
-    }
-
-    /// A card in the On now row: a channel, and what's on it if the guide knows.
-    struct OnNowCard: Identifiable, Equatable {
+    /// A channel live now, as a card: the channel, what's on and what's next.
+    struct LiveCard: Identifiable, Equatable {
         let channel: Channel
-        let now: Programme?
+        let now: Programme
+        let next: Programme?
 
         var id: String { channel.ref }
     }
 
-    static let onNowMax = 12
-    /// Hero slides at most: one live, the rest from the library.
-    static let slidesMax = 4
-    /// Channels from each recent list tried for the live slide.
-    static let liveTries = 3
+    /// A card in Continue Watching (as the web's
+    /// continueCards): a title to resume, the next episode of a series, or a
+    /// channel live now.
+    enum ContinueCard: Identifiable, Equatable {
+        case resume(LibraryItem)
+        case next(LibraryItem)
+        case live(LiveCard)
+
+        var id: String {
+            switch self {
+            case .resume(let item): return "resume-" + item.ref
+            case .next(let item): return "next-" + item.ref
+            case .live(let card): return "live-" + card.id
+            }
+        }
+    }
+
+    /// How many live cards Continue Watching ends with at most.
+    static let liveInRow = 3
+    /// How many channels Your channels asks about at most.
+    static let yourChannelsMax = 12
 
     @Published private(set) var library: LibraryHome?
     /// GET /home has answered, or failed.
@@ -142,7 +145,7 @@ final class HomeModel: ObservableObject {
     @Published private(set) var refreshError: String?
     /// When GET /home last answered.
     @Published private(set) var lastLoaded: Date?
-    /// The favorite channels, for On now's long-press menu: GET /home's
+    /// The favorite channels, for the live cards' long-press menu: GET /home's
     /// favorites row, then what the menu changed.
     @Published private(set) var favorites: Set<String> = []
     /// GET /dvr: whether the menu offers Record. Nil on older servers.
@@ -156,9 +159,6 @@ final class HomeModel: ObservableObject {
     /// The channels that have answered, or failed to.
     @Published private(set) var settled: Set<String> = []
     @Published private(set) var now = Date()
-    /// The hero has been shown once: from then on it isn't held back for a
-    /// channel's answer, so coming back from the player never flashes a skeleton.
-    @Published private(set) var heroShown = false
 
     let client: ReeltineeClient
     private let onSignedOut: () -> Void
@@ -239,15 +239,15 @@ final class HomeModel: ObservableObject {
 
     /// What's on the channel may be recorded: the user may record, the
     /// channel records, and it hasn't been already.
-    func mayRecord(_ card: OnNowCard) -> Bool {
-        guard dvr?.canRecord == true, recordable.contains(card.channel.ref), let p = card.now else { return false }
-        return p.recording == nil && p.stop > Date()
+    func mayRecord(_ card: LiveCard) -> Bool {
+        guard dvr?.canRecord == true, recordable.contains(card.channel.ref) else { return false }
+        return card.now.recording == nil && card.now.stop > Date()
     }
 
     /// Records what's on the channel, or with `series` ("all" or "new")
     /// every airing of it there, then asks what's on again for its mark.
-    func record(_ card: OnNowCard, series: String? = nil) async {
-        guard let p = card.now else { return }
+    func record(_ card: LiveCard, series: String? = nil) async {
+        let p = card.now
         do {
             let result = try await client.record(channel: card.channel.ref, programme: p, series: series)
             if let d = try? await client.nowNext(card.channel.ref) { take(d) }
@@ -285,75 +285,75 @@ final class HomeModel: ObservableObject {
 
     var favoriteChannels: [String] { channelRow("favorites") ?? [] }
 
-    /// The On now row's channels: the server's on_now row (favorites, then
-    /// the most watched, never empty while there are channels); without it
-    /// the favorite channels, or the recent ones when there are none. Less
-    /// those hidden from the guide. It waits for GET /home, so it doesn't
-    /// show the recent ones and then swap.
-    var rowRefs: [String] {
-        guard loaded else { return [] }
-        let server = (channelRow("on_now") ?? []).filter { !hidden.contains($0) }
-        let favs = favoriteChannels.filter { !hidden.contains($0) }
-        let refs = !server.isEmpty ? server : !favs.isEmpty ? favs : recent.filter { !hidden.contains($0) }
-        return Array(Self.unique(refs).prefix(Self.onNowMax))
+    /// refs less the hidden ones and repeats, at most max.
+    private func keep(_ refs: [String], max: Int) -> [String] {
+        Array(Self.unique(refs.filter { !$0.isEmpty && !hidden.contains($0) }).prefix(max))
     }
 
-    /// The live slide's candidates in order: played lately here, then the
-    /// server's recent channels (every device's), then On now's.
-    var liveRefs: [String] {
-        guard loaded else { return Array(recent.prefix(Self.liveTries)) }
-        let server = (channelRow("recent_channels") ?? []).filter { !hidden.contains($0) }
-        return Self.unique(Array(recent.prefix(Self.liveTries)) + Array(server.prefix(Self.liveTries)) + rowRefs)
+    /// The channels Continue Watching's live cards may come from: played
+    /// lately here, then the server's recent_channels (every device's); with
+    /// none, the server's on_now row. Twice liveInRow are asked about, as
+    /// some will have nothing on.
+    var liveRowRefs: [String] {
+        let watched = keep(recent + (channelRow("recent_channels") ?? []), max: Self.liveInRow * 2)
+        guard loaded else { return watched }
+        return watched.isEmpty ? keep(channelRow("on_now") ?? [], max: Self.liveInRow * 2) : watched
+    }
+
+    /// Your channels (owner, 2026-12-01): the favorite channels, then
+    /// the ones watched most (the server's recent_channels), then the most
+    /// watched (on_now's order), so the row stays filled; less the hidden ones.
+    var yourChannelRefs: [String] {
+        keep(HomeRows.yourChannelCandidates(library), max: Self.yourChannelsMax)
     }
 
     /// Every channel whose now-and-next Home asks for.
-    var asked: [String] { Self.unique(liveRefs + rowRefs) }
+    var asked: [String] { Self.unique(liveRowRefs + yourChannelRefs) }
 
-    /// The live slide: the first candidate with something on now, once
-    /// every candidate before it has answered, so it isn't swapped a moment
-    /// later. `decided` is false while that's still unknown.
-    private var live: (hero: Hero?, decided: Bool) {
-        for ref in liveRefs {
-            if let d = nowNext[ref], let p = Self.airing(d.now, at: now) { return (.live(d.channel, p), true) }
-            if !settled.contains(ref) { return (nil, false) }
+    /// The channels of refs with something on now, in refs' order, at most max.
+    private func liveCards(_ refs: [String], max: Int) -> [LiveCard] {
+        var out: [LiveCard] = []
+        for ref in refs where out.count < max {
+            if let d = nowNext[ref], let on = Self.airing(d.now, at: now) {
+                out.append(LiveCard(channel: d.channel, now: on, next: d.next))
+            }
         }
-        return (nil, true)
+        return out
     }
 
-    /// The hero waits for the live slide the first time, so the slides
-    /// aren't swapped a moment later.
-    var heroKnown: Bool { loaded && (heroShown || live.decided) }
+    /// Continue Watching: the server's continue_watching row in its order
+    /// (what was played last first), then its up_next episodes not already
+    /// there, then up to liveInRow channels live now.
+    var continueCards: [ContinueCard] {
+        let cont = continueWatching
+        var out = cont.map(ContinueCard.resume)
+        let seen = Set(cont.map(\.ref))
+        out += upNext.filter { !seen.contains($0.ref) }.map(ContinueCard.next)
+        return out + liveCards(liveRowRefs, max: Self.liveInRow).map(ContinueCard.live)
+    }
 
-    /// The hero's slides: the live one, then the library's pick and up to
-    /// two more, taken in turn from recently added and continue watching so
-    /// a long continue watching doesn't fill them all.
-    var heroes: [Hero] {
-        var picks: [HeroPick] = []
-        if let first = HeroPick.pick(library, filter: .all) { picks.append(first) }
-        let added = recentlyAdded.map { HeroPick(item: $0, resuming: false) }
-        let watching = continueWatching.map { HeroPick(item: $0, resuming: true) }
-        for i in 0..<max(added.count, watching.count) {
-            if i < added.count { picks.append(added[i]) }
-            if i < watching.count { picks.append(watching[i]) }
-        }
+    /// The live cards in Continue Watching.
+    private var rowLive: [LiveCard] { liveCards(liveRowRefs, max: Self.liveInRow) }
+
+    /// Unfinished series, made from up_next: the next episode of each series
+    /// started and not finished, one card per series (the web's unfinishedSeries).
+    var unfinishedSeries: [LibraryItem] { HomeRows.unfinishedSeries(library) }
+
+    /// Start a series, after the unfinished ones in the same row.
+    var startSeries: [LibraryItem] { HomeRows.startSeries(library) }
+
+    /// Your channels live now. A channel live in Continue Watching stays
+    /// here too (owner, 2026-12-01).
+    var yourChannels: [LiveCard] { liveCards(yourChannelRefs, max: Self.yourChannelsMax) }
+
+    /// Every live card on Home, for channel up and down in the player.
+    var lineup: [LiveCard] {
         var seen = Set<String>()
-        let titles = picks.filter { seen.insert($0.item.ref).inserted }.prefix(Self.slidesMax - 1)
-        return Array(((live.hero.map { [$0] } ?? []) + titles.map(Hero.title)).prefix(Self.slidesMax))
+        return (rowLive + yourChannels).filter { seen.insert($0.id).inserted }
     }
 
-    /// The first slide.
-    var hero: Hero? { heroes.first }
-
-    /// The row's cards in its order: each channel that has answered.
-    var cards: [OnNowCard] {
-        rowRefs.compactMap { ref in
-            nowNext[ref].map { OnNowCard(channel: $0.channel, now: Self.airing($0.now, at: now)) }
-        }
-    }
-
-    var rowLoading: Bool {
-        !loaded || (cards.isEmpty && rowRefs.contains { !settled.contains($0) })
-    }
+    /// The live cards are still coming: some asked channel hasn't answered.
+    var liveLoading: Bool { asked.contains { !settled.contains($0) } }
 
     func row(_ id: String) -> [LibraryItem] {
         (library?.rows.first { $0.id == id }?.items ?? []).filter { $0.kind != "channel" }
@@ -362,48 +362,26 @@ final class HomeModel: ObservableObject {
     func rowTitle(_ id: String) -> String? { library?.rows.first { $0.id == id }?.title }
 
     var continueWatching: [LibraryItem] { row("continue_watching") }
-    var recentlyAdded: [LibraryItem] { row("recently_added") }
+    /// Favorites' films and series (its channels lead Your channels).
+    var favoriteTitles: [LibraryItem] { HomeRows.titles(library, "favorites") ?? [] }
+    var topRatedUnseen: [LibraryItem] { HomeRows.topRatedUnseen(library) }
+    var newFilms: [LibraryItem] { HomeRows.newTitles(library).films }
+    var newEpisodes: [LibraryItem] { HomeRows.newTitles(library).series }
     /// The next episode of each series being watched (up_next), newest aired first.
     var upNext: [LibraryItem] { row("up_next") }
 
-    /// The day's themed pick of films (todays_pick), titled as its theme;
-    /// nil when the server sends none.
-    var todaysPick: LibraryHome.Row? {
-        guard let r = library?.rows.first(where: { $0.id == "todays_pick" }) else { return nil }
-        let items = r.items.filter { $0.kind != "channel" }
-        return items.isEmpty ? nil : LibraryHome.Row(id: r.id, title: r.title, items: items)
-    }
-
-    /// The "Because you watched" rows (because_you_watched, then _2 and on), in the server's order.
-    var becauseRows: [LibraryHome.Row] {
-        (library?.rows ?? []).filter { $0.id.hasPrefix("because_you_watched") && !$0.items.isEmpty }
-    }
-
-    /// The server's own extra rows (shelf_…), in the server's order.
-    var shelfRows: [LibraryHome.Row] {
-        (library?.rows ?? []).filter { $0.id.hasPrefix("shelf_") && !$0.items.isEmpty }
-    }
-
-    /// Titles yet to come out (coming_soon), after the shelves; nil when
-    /// the server sends none or it's empty.
-    var comingSoon: LibraryHome.Row? {
-        guard let r = library?.rows.first(where: { $0.id == "coming_soon" }) else { return nil }
-        let items = r.items.filter { $0.kind != "channel" }
-        return items.isEmpty ? nil : LibraryHome.Row(id: r.id, title: r.title.isEmpty ? "Coming soon" : r.title, items: items)
-    }
-
     /// Nothing at all to show.
     var empty: Bool {
-        loaded && error == nil && hero == nil && cards.isEmpty && !rowLoading
-            && continueWatching.isEmpty && upNext.isEmpty && becauseRows.isEmpty && shelfRows.isEmpty
-            && comingSoon == nil && todaysPick == nil && recentlyAdded.isEmpty
+        loaded && error == nil && !liveLoading && continueCards.isEmpty && unfinishedSeries.isEmpty
+            && startSeries.isEmpty && yourChannels.isEmpty && favoriteTitles.isEmpty && topRatedUnseen.isEmpty
+            && newFilms.isEmpty && newEpisodes.isEmpty
     }
 
     /// What's on the channel now, if the guide knows.
     func airingNow(_ ref: String) -> Programme? { Self.airing(nowNext[ref]?.now, at: now) }
 
-    func noteHeroShown() {
-        if !heroShown { heroShown = true }
+    /// Home has shown: the launch intro may finish.
+    func noteShown() {
         LaunchGate.shared.settle()
     }
 
@@ -461,6 +439,68 @@ final class HomeModel: ObservableObject {
     private static func unique(_ refs: [String]) -> [String] {
         var seen = Set<String>()
         return refs.filter { seen.insert($0).inserted }
+    }
+}
+
+// MARK: - Rows
+
+/// Home's rows from GET /home, apart from any UI, as the web's lib/home.ts
+/// (owner, 2026-12-01): what each row holds, and what an older
+/// server without the newer rows gets instead.
+enum HomeRows {
+    /// A row's films and series (no channels), or nil when the server didn't send it.
+    static func titles(_ home: LibraryHome?, _ id: String) -> [LibraryItem]? {
+        home?.rows.first { $0.id == id }.map { $0.items.filter { $0.kind != "channel" } }
+    }
+
+    /// A row's channels, or nil when the server didn't send it.
+    static func channels(_ home: LibraryHome?, _ id: String) -> [String]? {
+        home?.rows.first { $0.id == id }.map { $0.items.filter { $0.kind == "channel" }.map(\.ref) }
+    }
+
+    /// Your channels, before the hidden ones and repeats are dropped:
+    /// favorites, then recent_channels (watched most), then on_now (the most
+    /// watched).
+    static func yourChannelCandidates(_ home: LibraryHome?) -> [String] {
+        (channels(home, "favorites") ?? []) + (channels(home, "recent_channels") ?? [])
+            + (channels(home, "on_now") ?? [])
+    }
+
+    /// The next episode of each series in progress (up_next), once per series.
+    static func unfinishedSeries(_ home: LibraryHome?) -> [LibraryItem] {
+        var seen = Set<String>()
+        return (titles(home, "up_next") ?? []).filter { item in
+            guard let series = item.series, !series.isEmpty else { return false }
+            return seen.insert(series).inserted
+        }
+    }
+
+    /// Start a series: the server's start_series row (unwatched series from
+    /// the libraries, best rated first), less any already unfinished.
+    static func startSeries(_ home: LibraryHome?) -> [LibraryItem] {
+        let begun = Set(unfinishedSeries(home).compactMap(\.series))
+        return (titles(home, "start_series") ?? []).filter { !begun.contains($0.ref) }
+    }
+
+    /// A Start a series card's line: "Start S1 E1 · ★ 8.5", the rating left out when unknown.
+    static func startLine(_ item: LibraryItem) -> String {
+        guard let r = item.rating, r > 0 else { return "Start S1 E1" }
+        return "Start S1 E1 · ★ " + String(format: "%.1f", r)
+    }
+
+    /// Top rated you haven't seen: the server's top_rated (which leaves out
+    /// what was started or finished), less anything in Continue Watching.
+    static func topRatedUnseen(_ home: LibraryHome?) -> [LibraryItem] {
+        let cont = Set((titles(home, "continue_watching") ?? []).map(\.ref))
+        return (titles(home, "top_rated") ?? []).filter { !cont.contains($0.ref) }
+    }
+
+    /// New films and New episodes: new_films and new_series; from an older
+    /// server without them, recently_added split by kind.
+    static func newTitles(_ home: LibraryHome?) -> (films: [LibraryItem], series: [LibraryItem]) {
+        let recent = titles(home, "recently_added") ?? []
+        return (titles(home, "new_films") ?? recent.filter { $0.kind == "movie" },
+                titles(home, "new_series") ?? recent.filter { $0.kind == "series" })
     }
 }
 

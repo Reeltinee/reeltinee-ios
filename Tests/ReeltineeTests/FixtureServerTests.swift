@@ -34,9 +34,11 @@ final class FixtureServerTests: XCTestCase {
     func testHomeAndGuide() async throws {
         let c = client()
         let home = try await c.libraryHome()
-        XCTAssertEqual(home.rows.map(\.id), ["favorites", "on_now", "continue_watching", "recently_added"])
+        XCTAssertEqual(home.rows.map(\.id), ["favorites", "on_now", "continue_watching", "recently_added",
+                                              "top_rated", "start_series", "new_films", "new_series"])
         let favorites = try await c.favoriteRefs()
-        XCTAssertEqual(favorites, ["ch-news"])
+        // Favorites holds a channel and, since the fuller Home, a series.
+        XCTAssertEqual(favorites, ["ch-news", "s-harbour"])
         let now = Date()
         let w = GuideTime.window(at: now, now: now)
         let page = try await c.guide(from: w.start, to: w.end, category: nil, cursor: nil)
@@ -76,7 +78,8 @@ final class FixtureServerTests: XCTestCase {
         let next = try await c.nextEpisode("e-pilot")
         XCTAssertNil(next.item)
         let found = try await c.search("long")
-        XCTAssertEqual(found.map(\.title), [FixtureServer.Names.film])
+        XCTAssertEqual(found.items.map(\.title), [FixtureServer.Names.film])
+        XCTAssertFalse(found.incomplete)
         let recordings = try await c.recordings(state: "finished")
         XCTAssertTrue(recordings.isEmpty)
         let rules = try await c.recordingSeries()

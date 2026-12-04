@@ -15,8 +15,20 @@ struct ReeltineeApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if os(iOS) && DEBUG
+            if let variant = PlayerControlsPreview.variant {
+                // The UI tests' player controls with canned values (PhonePlayer.swift).
+                PlayerControlsPreview(variant: variant)
+                    .font(.ui())
+                    .preferredColorScheme(.dark)
+            } else {
+                RootView()
+                    .environmentObject(model)
+            }
+            #else
             RootView()
                 .environmentObject(model)
+            #endif
         }
     }
 }

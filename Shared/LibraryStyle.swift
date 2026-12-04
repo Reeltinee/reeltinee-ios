@@ -16,7 +16,7 @@ extension Color {
     /// "Coming Dec 12" on a title's page.
     static var reeltineeComingText: Color { .accentText }
 
-    /// A dark colour of the title's own, behind art that hasn't come (the web's tint()).
+    /// A dark color of the title's own, behind art that hasn't come (the web's tint()).
     static func tint(for title: String) -> Color {
         var hash: UInt32 = 5381
         for byte in title.utf8 { hash = (hash &* 33) &+ UInt32(byte) }
@@ -40,6 +40,16 @@ enum LibraryMetrics {
     static let buttonFont = Font.ui(.headline, .bold)
     static let heroTitle: CGFloat = 76
     static let shelfTitle = BrandType.sectionHeader
+    /// How far a focused card reaches past its frame: the system's lift
+    /// (about 5% each side of a 448 pt card) plus the focus ring, 12 pt out
+    /// and grown with the lift. A shelf keeps at
+    /// least this much room at its ends.
+    static let focusOverflow: CGFloat = 40
+    /// A shelf's room above and below its cards, so the lifted card and its
+    /// ring are never cut by the row.
+    static let shelfPadV: CGFloat = 44
+    /// From a card to the title under it: clear of the focus lift.
+    static let titleGap: CGFloat = 36
     #else
     /// iPad: larger pieces for the larger screen; the grids and shelves
     /// fit as many as the width takes (Split View and Slide Over included).
@@ -59,7 +69,13 @@ enum LibraryMetrics {
     static let shelfTitle = BrandType.sectionHeader
     /// The tallest the hero gets upright: iPad's screen is taller.
     static let heroCap: CGFloat = pad ? 680 : 520
+    static let focusOverflow: CGFloat = 0
+    static let shelfPadV: CGFloat = 8
+    static let titleGap: CGFloat = 10
     #endif
+    /// A shelf's room at its ends: the gutter, and never less than a
+    /// focused card's reach.
+    static var shelfPadH: CGFloat { max(gutter, focusOverflow) }
     /// The smallest a tap target may be (HIG: 44 by 44 pt).
     static let minTarget: CGFloat = 44
 }
@@ -467,7 +483,7 @@ extension EnvironmentValues {
 /// A hero's two buttons. Side by side; on an upright iPhone, stacked
 /// full width when either label wouldn't fit its half of the row at its
 /// full text size (a long "Resume from 1h 15m", or large text), rather
-/// than shrinking or cutting one label beside its neighbour's.
+/// than shrinking or cutting one label beside its neighbor's.
 struct HeroButtonRow<Content: View>: View {
     let wide: Bool
     @ViewBuilder let content: () -> Content
@@ -620,7 +636,7 @@ extension View {
 }
 
 /// A title's art filling its frame: the backdrop, over the poster blurred
-/// into its own colours (which is what shows without a backdrop, or while
+/// into its own colors (which is what shows without a backdrop, or while
 /// it comes), over the title's tint.
 struct BackdropArt: View {
     let backdrop: String?

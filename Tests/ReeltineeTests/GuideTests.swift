@@ -103,6 +103,26 @@ final class GuideTimeTests: XCTestCase {
         XCTAssertTrue(archived.replayable(at: utc("2026-11-24T19:00:00Z")))
         XCTAssertFalse(p.replayable(at: utc("2026-11-24T19:30:00Z")), "not in the archive")
     }
+
+    /// The phone's now/next list: what's on and after,
+    /// and when either changes.
+    func testNowNextAndTheNextBoundary() {
+        let r = row([programme("2026-11-24T18:00:00Z", "2026-11-24T19:00:00Z", "now"),
+                     programme("2026-11-24T19:30:00Z", "2026-11-24T20:00:00Z", "later"),
+                     programme("2026-11-24T20:00:00Z", "2026-11-24T21:00:00Z", "last")])
+        let on = r.nowNext(at: utc("2026-11-24T18:20:00Z"))
+        XCTAssertEqual(on.now?.title, "now")
+        XCTAssertEqual(on.next?.title, "later", "after a gap, the next to start")
+        XCTAssertEqual(r.boundary(after: utc("2026-11-24T18:20:00Z")), utc("2026-11-24T19:00:00Z"), "what's on ends")
+        let gap = r.nowNext(at: utc("2026-11-24T19:10:00Z"))
+        XCTAssertNil(gap.now)
+        XCTAssertEqual(gap.next?.title, "later")
+        XCTAssertEqual(r.boundary(after: utc("2026-11-24T19:10:00Z")), utc("2026-11-24T19:30:00Z"), "the next starts")
+        let end = r.nowNext(at: utc("2026-11-24T20:30:00Z"))
+        XCTAssertEqual(end.now?.title, "last")
+        XCTAssertNil(end.next)
+        XCTAssertNil(r.boundary(after: utc("2026-11-24T21:30:00Z")))
+    }
 }
 
 /// The guide's model against a stub server: the rows' order, and the
@@ -243,5 +263,23 @@ final class GuideModelTests: XCTestCase {
         XCTAssertFalse(model.stepView(later: false))
         model.goNow()
         XCTAssertEqual(model.viewStart, halfHour)
+    }
+
+    /// A cell too narrow for a readable title is left blank, not "Si…"
+    /// (App Store screenshot review).
+    func testANarrowCellShowsNoTitle() {
+        let m = GuideMetrics.current
+        XCTAssertFalse(m.showsTitle(width: m.titleSize * 2), "a short film's sliver")
+        XCTAssertTrue(m.showsTitle(width: m.points(30 * 60)), "a half-hour program")
+    }
+
+    /// A title wraps only at a space: a word too long for the cell keeps the
+    /// title to one line.
+    func testATitleNeverBreaksMidWord() {
+        let m = GuideMetrics.current
+        let narrow = m.titleSize * 4 + 20
+        XCTAssertEqual(m.titleLines("Caminandes", width: narrow, padding: 10), 1)
+        XCTAssertEqual(m.titleLines("Big Buck", width: narrow, padding: 10), 2)
+        XCTAssertEqual(m.titleLines("Caminandes", width: m.titleSize * 10, padding: 10), 2)
     }
 }

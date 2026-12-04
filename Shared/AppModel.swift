@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     /// another API version) for this app: the app shows why instead of
     /// screens that would fail one by one.
     @Published private(set) var unsupported: String?
+    /// The iPhone the server was found on (Set Up Apple TV): the pairing screen sends it the code to approve.
+    var pairingHelper: LocalDiscovery.Found?
 
     /// What came of choosing a server.
     enum Choice: Equatable {

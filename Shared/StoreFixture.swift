@@ -4,14 +4,14 @@ import UIKit
 /// The App Store screenshots' canned server (`-ReeltineeStoreShots`, with
 /// `-ReeltineeUITest`): a fuller library and guide than the UI tests' own
 /// fixtures, every title, channel and picture made up here. Posters, wide
-/// art and channel logos are drawn on the device from the brand's colours,
+/// art and channel logos are drawn on the device from the brand's colors,
 /// so a screenshot never shows anyone else's artwork, logos or titles
 /// (README.md, "App Store"). Requests it doesn't answer fall
 /// through to `FixtureServer`'s (sign-in, preferences, the DVR, playback).
 enum StoreFixture {
     typealias J = [String: Any]
 
-    // MARK: Catalogue
+    // MARK: Catalog
 
     private struct Title {
         let ref: String
@@ -54,10 +54,10 @@ enum StoreFixture {
     ]
 
     private static let shows: [Title] = [
-        Title(ref: "s-harbour", kind: "series", title: "Harbour Lights", year: 2023, genre: "Drama",
-              overview: "A harbour town's long summer, one family at a time.", minutes: 45, imdb: 8.0, art: 8),
+        Title(ref: "s-harbour", kind: "series", title: "Harbor Lights", year: 2023, genre: "Drama",
+              overview: "A harbor town's long summer, one family at a time.", minutes: 45, imdb: 8.0, art: 8),
         Title(ref: "s-marigold", kind: "series", title: "Marigold Lane", year: 2024, genre: "Comedy",
-              overview: "Neighbours, hedges and a street party nobody planned.", minutes: 30, imdb: 7.6, art: 9),
+              overview: "Neighbors, hedges and a street party nobody planned.", minutes: 30, imdb: 7.6, art: 9),
         Title(ref: "s-night-diner", kind: "series", title: "The Night Shift Diner", year: 2022, genre: "Drama",
               overview: "Midnight to six at the only diner on the highway.", minutes: 42, imdb: 7.9, art: 10),
     ]
@@ -196,9 +196,9 @@ enum StoreFixture {
             return ok(out)
         }
         // Any other channel (one a device remembers from the UI tests'
-        // fixtures) isn't in this catalogue: never fall through to those.
+        // fixtures) isn't in this catalog: never fall through to those.
         if parts.count >= 3, parts[2] == "channels" {
-            return (404, data(["error": ["code": "not_found", "message": "Not in the store catalogue."]]))
+            return (404, data(["error": ["code": "not_found", "message": "Not in the store catalog."]]))
         }
         return nil
     }
@@ -281,7 +281,7 @@ enum StoreFixture {
 
     // MARK: Pictures
 
-    /// Brand-coloured pairs (Branding/tokens/reeltinee.json): sky, then ground.
+    /// Brand-colored pairs (Branding/tokens/reeltinee.json): sky, then ground.
     private static let palettes: [(UInt32, UInt32)] = [
         (0x1F4E5A, 0xE9705C), (0x2B1E3F, 0xF2A65A), (0x0F2F38, 0xF3E3C3), (0x40284A, 0xE9705C),
         (0x16404A, 0x8FC1B5), (0x3A2340, 0xF6C177), (0x245B63, 0xF3E3C3), (0x1B1A2E, 0xE9705C),

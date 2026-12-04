@@ -293,6 +293,32 @@ final class ReeltineeClientTests: XCTestCase {
         XCTAssertNil(body["version_auto"])
         XCTAssertNil(body["streamed_fallback"])
         XCTAssertEqual(body["owned"] as? Bool, true)
+
+        // A Quality pick asks for that height; Save data holds it to its cap.
+        _ = try await client.playItem("m-1", startMs: 0, maxHeight: 480)
+        body = try XCTUnwrap(StubServer.requests.last).json
+        XCTAssertEqual(body["max_height"] as? Int, 480)
+        _ = try await client.playItem("m-1", startMs: 0, lowData: true, maxHeight: 1080)
+        body = try XCTUnwrap(StubServer.requests.last).json
+        XCTAssertEqual(body["max_height"] as? Int, 720)
+    }
+
+    func testTicketQualities() throws {
+        let t = try ReeltineeClient.decoder.decode(Ticket.self, from: Data(
+            #"{"id":"t1","method":"hls","url":"/p","live":false,"qualities":[{"height":720,"label":"720p"},{"height":480,"label":"480p"}]}"#.utf8))
+        XCTAssertEqual(t.qualities?.map(\.height), [720, 480])
+        let old = try ReeltineeClient.decoder.decode(Ticket.self, from: Data(#"{"id":"t1","method":"hls","url":"/p","live":false}"#.utf8))
+        XCTAssertNil(old.qualities, "an older server sends none")
+    }
+
+    func testLiveTicketCarriesItsWindow() throws {
+        let live = try ReeltineeClient.decoder.decode(Ticket.self, from: Data(
+            #"{"id":"t1","method":"hls","url":"/p","live":true,"live_window_seconds":1800}"#.utf8))
+        XCTAssertEqual(live.liveWindowSeconds, 1800)
+        // Passthrough, catch-up, films and older servers leave it out.
+        let none = try ReeltineeClient.decoder.decode(Ticket.self, from: Data(
+            #"{"id":"t2","method":"hls","url":"/p","live":true}"#.utf8))
+        XCTAssertNil(none.liveWindowSeconds)
     }
 
     func testCastTicketIsChromesAndNeverLowData() async throws {
@@ -317,6 +343,33 @@ final class ReeltineeClientTests: XCTestCase {
         XCTAssertEqual(seen.json["position_ms"] as? Int, 0)
     }
 
+    // Review: a ticket id from the server is one path segment.
+    func testTicketIdsAreOnePathSegment() async throws {
+        let (client, _) = StubServer.client()
+        StubServer.reset(withRefresh { _ in StubServer.Reply(status: 204, body: "") })
+        await client.stop("../admin/users")
+        XCTAssertTrue(try XCTUnwrap(StubServer.requests.last).url.absoluteString
+            .hasSuffix("/api/v1/playback/..%2Fadmin%2Fusers"))
+        for (id, segment) in [(".", "%2E"), ("..", "%2E%2E")] {
+            await client.stop(id)
+            XCTAssertTrue(try XCTUnwrap(StubServer.requests.last).url.absoluteString
+                .hasSuffix("/api/v1/playback/" + segment), id)
+        }
+    }
+
+    // Review: a server's path never opens a local file.
+    func testServerPathsAreWebURLsOnly() async {
+        let (client, _) = StubServer.client()
+        let base = await client.url("/")
+        for path in ["file:///etc/passwd", "data:text/plain,hi", "javascript:alert(1)"] {
+            let url = await client.url(path)
+            XCTAssertEqual(url.scheme, base.scheme, path)
+            XCTAssertEqual(url.host, base.host, path)
+        }
+        let image = await client.url("https://images.example.org/p.jpg")
+        XCTAssertEqual(image.absoluteString, "https://images.example.org/p.jpg", "another web host is still allowed")
+    }
+
     func testRecordNamesTheChannelAndStart() async throws {
         let (client, _) = StubServer.client()
         StubServer.reset(withRefresh { _ in
@@ -338,7 +391,8 @@ final class ReeltineeClientTests: XCTestCase {
             .json(#"{"items":[{"ref":"c","kind":"channel","title":"C"},{"ref":"m","kind":"movie","title":"M"},{"ref":"s","kind":"series","title":"S"},{"ref":"e","kind":"episode","title":"E"}]}"#)
         })
         let found = try await client.search("x y")
-        XCTAssertEqual(found.map(\.ref), ["m", "s"])
+        XCTAssertEqual(found.items.map(\.ref), ["m", "s"])
+        XCTAssertFalse(found.incomplete, "absent is complete")
         XCTAssertEqual(StubServer.requests.last?.query("q"), "x y")
         XCTAssertEqual(StubServer.requests.last?.query("kinds"), "movie,series")
         let similar = try await client.similar("m")

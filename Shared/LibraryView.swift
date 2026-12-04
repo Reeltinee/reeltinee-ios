@@ -200,23 +200,12 @@ private struct LibraryHomePage: View {
         #endif
     }
 
-    /// The wordmark and the search button over the hero's top, on iPhone.
-    /// Apple TV has its tab bar there, and search among the chips.
+    /// The header every tab shares (RootHeader), over the hero's top.
+    /// Apple TV keeps search among the chips.
     @ViewBuilder
     private func topBar(topInset: CGFloat, wide: Bool, side: CGFloat) -> some View {
-        #if os(iOS)
-        HStack {
-            // On its side the hero's text reaches up to here: the wordmark gives way.
-            if !wide { Wordmark() }
-            Spacer()
-            SearchButton()
-        }
-        .padding(.horizontal, LibraryMetrics.gutter + side)
-        // The 44 pt search target keeps its circle where the 40 pt one was.
-        .padding(.top, topInset + 4)
-        #else
-        Color.clear.frame(height: 80)
-        #endif
+        // On its side the hero's text reaches up to here: the wordmark gives way.
+        RootHeader(topInset: topInset, side: side, wordmark: !wide)
     }
 
     // MARK: Chips
@@ -394,7 +383,7 @@ private struct LibraryHomePage: View {
 // MARK: - Landing
 
 /// What the viewer has (GET /library/landing), for the kind chosen:
-/// recordings under All, every film or show, genres, collections, decades
+/// every film or show, genres, collections, decades
 /// and favorites. Tiles open a grid with their filter: one kind's, or
 /// under All both kinds'.
 private struct LandingSections: View {
@@ -420,13 +409,7 @@ private struct LandingSections: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: LibraryMetrics.rowGap) {
-            let recordings = model.recordings
-            if kind == nil, !recordings.isEmpty {
-                ShelfView(shelf: Shelf(id: "recordings",
-                                       title: model.home?.rows.first { $0.id == "recordings" }?.title ?? "Recordings",
-                                       items: recordings),
-                          client: client)
-            }
+            // Recordings are under Live TV.
             browse
             if let landing = model.landing {
                 genres(landing.genres ?? [])
@@ -515,12 +498,8 @@ private struct LandingSections: View {
                             CollectionCard(collection: c, client: client)
                         }
                     }
-                    .padding(.horizontal, LibraryMetrics.gutter)
-                    #if os(tvOS)
-                    .padding(.vertical, 30)
-                    #else
-                    .padding(.vertical, 8)
-                    #endif
+                    .padding(.horizontal, LibraryMetrics.shelfPadH)
+                    .padding(.vertical, LibraryMetrics.shelfPadV)
                 }
                 .scrollClipDisabled()
             }
@@ -682,7 +661,7 @@ private struct CollectionCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: LibraryMetrics.titleGap) {
             NavigationLink(value: LibraryRoute.collection(collection)) {
                 PosterStack(paths: posters, title: collection.name, client: client,
                             width: LibraryMetrics.wide, height: LibraryMetrics.wide * 0.7)
@@ -744,7 +723,6 @@ private struct PosterStack: View {
 
 /// The title the hero shows, after the web's Hero: the art full-bleed
 /// under a shade, an eyebrow, the title large, what it is, and Play.
-/// Home shows it too, when no channel is on.
 struct HeroView: View {
     let pick: HeroPick
     let client: ReeltineeClient
@@ -755,7 +733,6 @@ struct HeroView: View {
     @ObservedObject private var player = ItemPlayer.shared
     @State private var art: HeroArt
     @FocusState private var focus: HeroFocus?
-    @Environment(\.heroCarousel) private var carousel
     /// Play/Pause on a series: finding what's up next, so a second press waits.
     @State private var startingSeries = false
 
@@ -846,9 +823,9 @@ struct HeroView: View {
         .task(id: item.ref) { await loadArt() }
     }
 
-    /// Idempotent, keyed by the item: a task cancelled by leaving the tab,
+    /// Idempotent, keyed by the item: a task canceled by leaving the tab,
     /// or one for another item, changes nothing, and details that came
-    /// back only in part never replace complete ones. (A cancelled walk
+    /// back only in part never replace complete ones. (A canceled walk
     /// used to blank the hero: no backdrop, no runtime, Play for Resume.)
     private func loadArt() async {
         let ref = item.ref
@@ -893,8 +870,6 @@ struct HeroView: View {
         .padding(.bottom, bottomPad)
         .reportsHeroNeeds("title-" + item.ref)
         .heroDefaultFocus($focus)
-        .heroCarouselHooks(carousel, focus: $focus, current: focus,
-                           last: item.kind != "series" && infoTarget != nil ? .secondary : .primary)
         #if os(tvOS)
         .focusSection()
         #endif
@@ -987,7 +962,9 @@ struct HeroView: View {
         player.play(PlayItem(ref: item.ref, kind: item.kind, title: title,
                              subtitle: episode ? Format.episode(season: nil, number: item.number, title: item.title) : nil,
                              startMs: resumeMs,
-                             runtimeMs: item.durationMs ?? d?.runtimeSeconds.map { $0 * 1000 }),
+                             runtimeMs: item.durationMs ?? d?.runtimeSeconds.map { $0 * 1000 },
+                             year: item.year ?? d?.year, genre: (item.genres ?? d?.genres)?.first,
+                             episodeTitle: episode ? item.title : nil),
                     client: client)
     }
 }
@@ -996,34 +973,10 @@ struct HeroView: View {
 /// live) and the one after it (More info or Guide).
 enum HeroFocus: Hashable { case primary, secondary }
 
-/// What Home's carousel needs from the hero on a slide, on Apple TV. A hero
-/// on its own (the Library's) gets the default, which does nothing.
-struct HeroCarouselLink {
-    /// Focus moved among the hero's buttons, or into or out of them (nil).
-    var focused: (HeroFocus?) -> Void = { _ in }
-    /// Left past the first button (-1) or right past the last one (+1).
-    /// The carousel ignores it when the same press just moved focus: the
-    /// focus engine moves first, then the command arrives.
-    var page: (Int) -> Void = { _ in }
-    /// The slide changed under focus: the new one focuses its primary button.
-    var claimFocus = false
-}
-
-private struct HeroCarouselKey: EnvironmentKey {
-    static let defaultValue: HeroCarouselLink? = nil
-}
-
-extension EnvironmentValues {
-    var heroCarousel: HeroCarouselLink? {
-        get { self[HeroCarouselKey.self] }
-        set { self[HeroCarouselKey.self] = newValue }
-    }
-}
-
 extension View {
     /// Apple TV: Play/Pause on the remote plays (or resumes) what the page
     /// or hero is about, as its Play button does, while focus is inside
-    /// it. Title pages and the heroes of Home and the Library share it.
+    /// it. Title pages and the Library's hero share it.
     @ViewBuilder
     func playPausePlays(_ action: @escaping () -> Void) -> some View {
         #if os(tvOS)
@@ -1038,31 +991,6 @@ extension View {
     func heroPrimary(_ focus: FocusState<HeroFocus?>.Binding, _ which: HeroFocus = .primary) -> some View {
         #if os(tvOS)
         focused(focus, equals: which)
-        #else
-        self
-        #endif
-    }
-
-    /// Apple TV, in Home's carousel: tells it when the hero's buttons have
-    /// focus, pages on left past the first button or right past the last,
-    /// and takes focus to the primary button when the slide changed under it.
-    @ViewBuilder
-    func heroCarouselHooks(_ link: HeroCarouselLink?, focus: FocusState<HeroFocus?>.Binding,
-                           current: HeroFocus?, last: HeroFocus) -> some View {
-        #if os(tvOS)
-        if let link {
-            onChange(of: current) { _, now in link.focused(now) }
-                .onAppear {
-                    guard link.claimFocus else { return }
-                    DispatchQueue.main.async { focus.wrappedValue = .primary }
-                }
-                .onMoveCommand { direction in
-                    if direction == .left, current == .primary { link.page(-1) }
-                    if direction == .right, current == last { link.page(1) }
-                }
-        } else {
-            self
-        }
         #else
         self
         #endif
@@ -1121,12 +1049,8 @@ struct ShelfView: View {
                     if let more = shelf.more { seeAllCard(more) }
                     #endif
                 }
-                .padding(.horizontal, LibraryMetrics.gutter)
-                #if os(tvOS)
-                .padding(.vertical, 30)
-                #else
-                .padding(.vertical, 8)
-                #endif
+                .padding(.horizontal, LibraryMetrics.shelfPadH)
+                .padding(.vertical, LibraryMetrics.shelfPadV)
             }
             .scrollClipDisabled()
         }
@@ -1138,7 +1062,8 @@ struct ShelfView: View {
     private func play(_ item: LibraryItem) {
         player.play(PlayItem(ref: item.ref, kind: item.kind, title: item.title,
                              subtitle: item.kind == "episode" ? Format.number(item.number).map { "E\($0)" } : nil,
-                             startMs: item.positionMs ?? 0, runtimeMs: item.durationMs),
+                             startMs: item.positionMs ?? 0, runtimeMs: item.durationMs,
+                             year: item.year, genre: item.genres?.first),
                     client: client)
     }
 
@@ -1330,7 +1255,7 @@ private struct RecordingCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: LibraryMetrics.titleGap) {
             NavigationLink(value: LibraryRoute.item(item)) {
                 ZStack {
                     Color(white: 0.12)
@@ -1391,7 +1316,7 @@ private struct ResumeCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: LibraryMetrics.titleGap) {
             Button(action: play) {
                 ArtworkImage(path: item.image, client: client, title: item.title, maxPixels: 800)
                     .frame(width: LibraryMetrics.wide, height: LibraryMetrics.wide * 9 / 16)
@@ -1802,6 +1727,8 @@ struct SearchView: View {
     @State private var results: [LibraryItem] = []
     @State private var busy = false
     @State private var error: String?
+    /// A slow source may still add results (SearchRetry).
+    @State private var stillSearching = false
     @State private var active = false
     @Environment(\.dismiss) private var dismiss
 
@@ -1812,13 +1739,16 @@ struct SearchView: View {
             VStack(spacing: 20) {
                 if text.isEmpty {
                     EmptyPanel(title: "Find films and series", message: "Search by title.", symbol: "magnifyingglass")
-                } else if busy && results.isEmpty {
+                } else if (busy || stillSearching) && results.isEmpty {
+                    // No "No results" while a slow source may still answer.
                     SkeletonGrid()
+                    if stillSearching { stillSearchingHint }
                 } else if results.isEmpty {
                     EmptyPanel(title: error == nil ? "No results" : "Search failed",
                                message: error ?? "Nothing matches “\(text)”.", symbol: "magnifyingglass")
                 } else {
                     PosterGrid(items: results, client: client)
+                    if stillSearching { stillSearchingHint }
                 }
             }
             .padding(.vertical, 16)
@@ -1842,6 +1772,7 @@ struct SearchView: View {
         .searchable(text: $query, prompt: Text("Films and series"))
         #endif
         .task(id: text) {
+            stillSearching = false
             guard !text.isEmpty else {
                 results = []
                 error = nil
@@ -1851,17 +1782,39 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             busy = true
             defer { busy = false }
+            let text = self.text
             do {
-                let found = try await client.search(text)
-                guard !Task.isCancelled else { return }
-                results = found
-                error = nil
+                // A slow source's results come on later answers: they go after
+                // what's shown, so the scroll and the focus stay where they are.
+                try await SearchRetry.run(fetch: { try await client.search(text) }) { items, still in
+                    guard !Task.isCancelled else { return }
+                    results = items
+                    error = nil
+                    stillSearching = still
+                    busy = false
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 results = []
+                stillSearching = false
                 self.error = error.localizedDescription
             }
+            if Task.isCancelled { return }
+            stillSearching = false
         }
+    }
+
+    /// Under the results while a slow source may still add to them.
+    private var stillSearchingHint: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text("Still searching…")
+        }
+        .font(.brand(.footnote))
+        .foregroundStyle(Color.creamMuted)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("search.stillSearching")
     }
 }
 

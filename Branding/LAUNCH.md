@@ -14,7 +14,7 @@ mockup sets only the scene and the motion, so take every logo element from the k
 
 | Layer | Source | Notes |
 |---|---|---|
-| Marquee R | `tools/brand.py` `R_PATH` + `R_BULBS` (the kit's geometry, as in `kit/logos/wordmark-*.svg`) | Drawn live so each bulb can light. Face coral `#D94A3A` (Sunset `#C54E30`), rim and bulbs cream `#F7E9DB`, rim 7 units. Sits at (5, 5) in the lockup's 754×245 box. |
+| Marquee R | `tools/marquee.py` via `Shared/MarqueeGeometry.generated.swift` | Drawn live so each bulb can light. Face coral `#D94A3A` (Sunset `#C54E30`), rim and bulbs cream `#F7E9DB`, rim 7 units (10 in the small density). Sits at (5, 5) in the lockup's 754×245 box. |
 | Script "eeltinee" | `assets/launch/script-<theme>.svg` | Cut out of the wordmark on its own 754×245 canvas, so it lines up exactly. |
 | Swoosh | `assets/launch/swoosh-<theme>.svg` | Same canvas. |
 | Starburst | `kit/artwork/starburst.svg` | Gold `#F6B347`, at the lockup's upper right (97 %, 8 %), a third of its height. |
@@ -25,15 +25,15 @@ mockup sets only the scene and the motion, so take every logo element from the k
 
 Each layer is separate, so it scales to any screen:
 
-| Layer | Behaviour | Mid-Century Modern | Sunset Matinee |
+| Layer | Behavior | Mid-Century Modern | Sunset Matinee |
 |---|---|---|---|
 | Sky | Stretches to fill. Vertical gradient down to the horizon. | `#102B2D` → `#0E5A5A` → `#0E7C7B` | `#201521` → `#3B1E47` → `#5A2A6C` |
 | Stars | Nine small dots at fixed fractions of the sky | cream, 55–100 % | same |
 | Sunset band | Low behind the trees, 20 % of the height | `#E9774A` fading up, into gold `#F6B347` at the horizon | `#C54E30` → gold |
 | Trees | Anchored to the bottom, from the horizon down | `#15484A` | `#36243D` |
 | Car roofs | Along the bottom edge, about one per 170 units of width | `#0B2022` | `#170F18` |
-| Screen | 16:9, centred, on a post. Starts dim (28 % cream), glows on to 94 % with a soft cream glow. | `#F7E9DB` | `#F6E8D6` |
-| Lockup | Centred in the safe area, above the screen | (above) | (above) |
+| Screen | 16:9, centered, on a post. Starts dim (28 % cream), glows on to 94 % with a soft cream glow. | `#F7E9DB` | `#F6E8D6` |
+| Lockup | Centered in the safe area, above the screen | (above) | (above) |
 
 Layout (fractions of the display):
 - **Portrait phone:** horizon at 80 % of the height; screen 58 % of the width; lockup up to 80 % of
@@ -46,8 +46,8 @@ Layout (fractions of the display):
 | Time | What happens |
 |---|---|
 | 0 | The first frame is exactly the static launch screen: plain `#102B2D`. No flash. |
-| 0–0.12 | The scene comes up out of that colour. |
-| 0.08–0.5 | The bulbs light one after another round the R (17 bulbs; each flashes warm `#FFD98A` with a glow). |
+| 0–0.12 | The scene comes up out of that color. |
+| 0.08–0.5 | The bulbs light one after another round the R (20 bulbs at full density or 13 at small density; each flashes warm `#FFD98A` with a glow). |
 | 0.35–0.6 | The R takes a warm gold glow. |
 | 0.3–0.7 | "eeltinee" writes itself in, revealed left to right. |
 | 0.6–0.8 | The swoosh draws, left to right. |
@@ -75,5 +75,5 @@ static launch screen); the Sunset scene comes up out of it.
 ## Web
 
 Build the same layers as inline SVG with CSS or Web Animations, from the same files and timings.
-Show it over the first load; open the screen when the app's first data has arrived; honour
+Show it over the first load; open the screen when the app's first data has arrived; honor
 `prefers-reduced-motion` with the still frame and a crossfade.

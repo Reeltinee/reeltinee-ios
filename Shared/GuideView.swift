@@ -30,11 +30,25 @@ struct GuideMetrics {
                                       corner: 12, thumb: 46, thumbMinWidth: 150)
     #endif
 
+    /// Whether a program cell this wide shows its title. A narrower one (a
+    /// short film at the guide's scale) is left blank: a clipped "Si…" or a
+    /// lone "…" read as broken (App Store screenshot review).
+    func showsTitle(width: CGFloat) -> Bool { width >= titleSize * 3.5 }
+
+    /// How many lines a cell's title may take: two only when its longest
+    /// word fits the cell's text width, so a title never breaks mid-word
+    /// ("Camin / andes"); otherwise one line, truncated. The text width is the cell less its padding; a character is
+    /// taken as 0.6 of the title size, wide for the brand's sans.
+    func titleLines(_ title: String, width: CGFloat, padding: CGFloat) -> Int {
+        let longest = title.split(whereSeparator: \.isWhitespace).map(\.count).max() ?? 0
+        return CGFloat(longest) * titleSize * 0.6 <= width - 2 * padding ? 2 : 1
+    }
+
     func points(_ t: TimeInterval) -> CGFloat { CGFloat(t / 60) * pointsPerMinute }
     func time(_ points: CGFloat) -> TimeInterval { TimeInterval(points / pointsPerMinute * 60) }
 }
 
-// The guide's colours, from the theme (Theme.swift). The page itself is Color.ink.
+// The guide's colors, from the theme (Theme.swift). The page itself is Color.ink.
 extension Color {
     /// A channel's card.
     static var guideChannel: Color { .inkRaised }
@@ -64,8 +78,10 @@ struct GuideView: View {
 
 private struct GuideScreen: View {
     @StateObject private var model: GuideModel
+    /// Live TV's Recordings half.
+    @StateObject private var recordings: RecordingsModel
+    @State private var section: LiveSection = .guide
     @ObservedObject private var player = LivePlayer.shared
-    @State private var confirmSignOut = false
     /// The program the record choices are open for.
     @State private var recordChoice: RecordChoice?
     /// What a record or cancel came back with: an error or a warning.
@@ -77,12 +93,19 @@ private struct GuideScreen: View {
     @State private var caught = false
     #endif
     @GestureState private var dragOffset: CGFloat = 0
+    #if os(iOS)
+    /// A phone (compact width) shows Live TV as a now/next list.
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The channel whose day the phone's list opened in the guide grid.
+    @State private var dayRef: String?
+    #endif
     private let signOut: () -> Void
     private let m = GuideMetrics.current
 
     init(client: ReeltineeClient, signOut: @escaping () -> Void) {
         self.signOut = signOut
         _model = StateObject(wrappedValue: GuideModel(client: client, onSignedOut: signOut))
+        _recordings = StateObject(wrappedValue: RecordingsModel(client: client, onSignedOut: signOut))
     }
 
     private var isTV: Bool {
@@ -101,7 +124,7 @@ private struct GuideScreen: View {
             // A moderate hero, so enough rows stay in view under it.
             let heroHeight = isTV ? geo.size.height * 0.37
                 : short ? 96 : min(max(geo.size.height * 0.36, 230), 320)
-            content(wide: wide, short: short, gridWidth: gridWidth, heroHeight: heroHeight)
+            sections(wide: wide, short: short, gridWidth: gridWidth, heroHeight: heroHeight)
                 .onChange(of: gridWidth, initial: true) { _, width in
                     model.span = m.time(width)
                 }
@@ -122,9 +145,33 @@ private struct GuideScreen: View {
         }
         .preferredColorScheme(.dark)
         .task { await model.start() }
-        .confirmationDialog("Sign out of Reeltinee?", isPresented: $confirmSignOut) {
-            Button("Sign Out", role: .destructive) { signOut() }
+    }
+
+    /// The header every tab shares, Guide | Recordings, then the one chosen.
+    @ViewBuilder
+    private func sections(wide: Bool, short: Bool, gridWidth: CGFloat, heroHeight: CGFloat) -> some View {
+        #if os(tvOS)
+        VStack(alignment: .leading, spacing: 0) {
+            RootHeader()
+            // Down from the tab bar always lands here, on the picker's
+            // chosen half; Down again goes into the guide.
+            LiveSectionPicker(section: $section)
+                .focusSection()
+            if section == .guide {
+                content(wide: wide, short: short, gridWidth: gridWidth, heroHeight: heroHeight)
+            } else {
+                NavigationStack {
+                    RecordingsPage(model: recordings)
+                        .navigationDestination(for: LibraryRoute.self) { route in
+                            libraryDestination(route, client: model.client)
+                        }
+                }
+            }
         }
+        .background(Color.ink)
+        #else
+        content(wide: wide, short: short, gridWidth: gridWidth, heroHeight: heroHeight)
+        #endif
     }
 
     @ViewBuilder
@@ -145,7 +192,7 @@ private struct GuideScreen: View {
                 AccessibilityNotification.Announcement(spoken).post()
             }
         }
-        // Back from the tab bar, the remote returns to the programme it left.
+        // Back from the tab bar, the remote returns to the program it left.
         .onChange(of: guideFocused) { _, focused in
             guard focused else { return }
             if caught { caught = false; return }
@@ -166,13 +213,15 @@ private struct GuideScreen: View {
         .onExitCommand(perform: exitAction)
         .contextMenu { favoriteMenu }
         // Up in the guide: the remote's move goes to the cursor, and the focus
-        // engine would also take focus to the tab bar, the only focusable view
-        // above. A strip just above the guide takes that focus and hands it
-        // back, until the cursor is on the chips, where up goes on to the tab bar.
+        // engine would also take focus to Guide | Recordings above. A strip
+        // just above the guide takes that focus and hands it back, until the
+        // cursor is on the chips, where up goes on to the picker. Only while
+        // the guide has focus: coming down from the tab bar, the strip would
+        // otherwise catch the move meant for the picker.
         .overlay(alignment: .top) {
             Color.clear
                 .frame(height: 1)
-                .focusable(model.area == .grid)
+                .focusable(model.area == .grid && guideFocused)
                 .focused($catcherFocused)
                 .offset(y: -2)
                 .onChange(of: catcherFocused) { _, focused in
@@ -183,19 +232,40 @@ private struct GuideScreen: View {
         }
         #else
         NavigationStack {
-            layout(wide: wide, short: short, gridWidth: gridWidth, heroHeight: heroHeight)
-                .navigationTitle("Live TV")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Button("Reload Guide") { model.reload() }
-                            Button("Sign Out", role: .destructive) { confirmSignOut = true }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
+            VStack(alignment: .leading, spacing: 0) {
+                RootHeader()
+                HStack(spacing: 12) {
+                    Text("Live TV")
+                        .font(LibraryMetrics.shelfTitle)
+                        .foregroundStyle(Color.cream)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    LiveSectionPicker(section: $section)
+                    if section == .guide {
+                        Button { model.reload() } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .frame(width: LibraryMetrics.minTarget, height: LibraryMetrics.minTarget)
                         }
+                        .accessibilityLabel("Reload Guide")
                     }
                 }
+                .padding(.horizontal, LibraryMetrics.gutter)
+                .padding(.vertical, 6)
+                if section == .guide {
+                    if sizeClass == .compact {
+                        phoneGuide(gridWidth: gridWidth)
+                    } else {
+                        layout(wide: wide, short: short, gridWidth: gridWidth, heroHeight: heroHeight)
+                    }
+                } else {
+                    RecordingsPage(model: recordings)
+                }
+            }
+            .background(Color.ink)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: LibraryRoute.self) { route in
+                libraryDestination(route, client: model.client)
+            }
         }
         #endif
     }
@@ -250,6 +320,113 @@ private struct GuideScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.ink)
     }
+
+    #if os(iOS)
+    // MARK: Phone list
+
+    /// Live TV on a phone, as the web's phone list: the
+    /// chips over one row a channel with what's on now and next; or, opened
+    /// from a row, that channel's day in the guide grid, with no hero.
+    @ViewBuilder
+    private func phoneGuide(gridWidth: CGFloat) -> some View {
+        if let ref = dayRef {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Button { dayRef = nil } label: {
+                        Label("Channels", systemImage: "chevron.left")
+                            .frame(minHeight: LibraryMetrics.minTarget)
+                    }
+                    .accessibilityIdentifier("day-back")
+                    Spacer()
+                    Text(dayTitle(ref))
+                        .font(.brand(.subheadline, .semibold))
+                        .foregroundStyle(Color.creamMuted)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, LibraryMetrics.gutter)
+                grid(width: gridWidth, scrollTo: ref)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color.ink)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                chips
+                phoneList
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color.ink)
+        }
+    }
+
+    private var phoneList: some View {
+        // A List for the rows' swipe actions: a leading swipe stars or
+        // unstars the channel, beside the tap (watch) and long press (its day).
+        List {
+            ForEach(Array(model.rows.enumerated()), id: \.element.id) { i, r in
+                let favorite = model.favorites.contains(r.id)
+                PhoneChannelRow(row: r, now: model.now, favorite: favorite,
+                                client: model.client,
+                                onPlay: { play(r) },
+                                onDay: { openDay(r) },
+                                onFavorite: { Task { await model.toggleFavorite(r.id) } })
+                    .id(r.id)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.ink)
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            Task { await model.toggleFavorite(r.id) }
+                        } label: {
+                            Label(favorite ? "Unfavorite" : "Favorite", systemImage: favorite ? "star.slash" : "star")
+                        }
+                        .tint(Color.highlight)
+                    }
+                    .onAppear { if i >= model.rows.count - 15 { model.loadMore() } }
+            }
+            if model.loading && !model.rows.isEmpty {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .listRowBackground(Color.ink)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color.ink)
+        .accessibilityIdentifier("phone-list")
+        .overlay { emptyState }
+        // The rows change at the programs' own ends, not at the next 30 s tick.
+        .task(id: phoneBoundary) {
+            guard let boundary = phoneBoundary else { return }
+            let wait = boundary.timeIntervalSinceNow + 0.25
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            if !Task.isCancelled { model.tickNow() }
+        }
+    }
+
+    /// The next program boundary among the rows: a program ends or the next starts.
+    private var phoneBoundary: Date? {
+        let now = model.now
+        return model.rows.compactMap { $0.boundary(after: now) }.filter { $0 > now }.min()
+    }
+
+    /// The channel's day in the grid: the view at now, the cursor on what's on.
+    private func openDay(_ r: GuideRow) {
+        model.goNow()
+        let blocks = r.blocks(in: model.window)
+        model.cursor = GuideModel.Cursor(ref: r.id, inGrid: !blocks.isEmpty,
+                                         block: blocks.isEmpty ? 0 : GuideTime.blockAt(blocks, model.now),
+                                         anchor: model.now)
+        dayRef = r.id
+    }
+
+    private func dayTitle(_ ref: String) -> String {
+        guard let r = model.rows.first(where: { $0.id == ref }) else { return "Today's guide" }
+        let name = [r.channel.numberText, r.channel.title].compactMap { $0 }.joined(separator: " ")
+        return "\(name): today"
+    }
+    #endif
 
     // MARK: Hero
 
@@ -603,7 +780,8 @@ private struct GuideScreen: View {
         model.clampView(model.viewStart - m.time(dragOffset))
     }
 
-    private func grid(width: CGFloat) -> some View {
+    /// `scrollTo`: the row to show at the top as it opens (the phone's day guide).
+    private func grid(width: CGFloat, scrollTo: String? = nil) -> some View {
         let start = shownStart
         let view = DateInterval(start: start, duration: m.time(width))
         let row = model.cursorRow
@@ -647,6 +825,9 @@ private struct GuideScreen: View {
                     withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(ref, anchor: .center) }
                 }
                 #else
+                .onAppear {
+                    if let scrollTo { proxy.scrollTo(scrollTo, anchor: .top) }
+                }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 16)
                         .updating($dragOffset) { value, state, _ in
@@ -1094,7 +1275,7 @@ private struct GuideRowView: View {
     private var programs: some View {
         ZStack(alignment: .topLeading) {
             ForEach(gaps, id: \.start) { gap in
-                cell(title: "No program info", detail: nil, art: nil, airing: false, past: false, watched: 0,
+                cell(title: "No program info", showsText: true, width: 1000, detail: nil, art: nil, airing: false, past: false, watched: 0,
                      replay: false, recording: nil,
                      focused: showFocus && focusedBlock != nil && gap.duration >= view.duration,
                      clipped: false)
@@ -1109,6 +1290,8 @@ private struct GuideRowView: View {
                     let airing = b.airing(at: now)
                     let cellWidth = max(metrics.points(z.timeIntervalSince(a)) - metrics.gap, 2)
                     cell(title: b.programme.title,
+                         showsText: metrics.showsTitle(width: cellWidth),
+                         width: cellWidth,
                          detail: detail(b.programme),
                          art: thumbnail(b.programme, airing: airing, width: cellWidth),
                          airing: airing,
@@ -1183,7 +1366,7 @@ private struct GuideRowView: View {
     }
     #endif
 
-    private func cell(title: String, detail: String?, art: String?, airing: Bool, past: Bool, watched: CGFloat,
+    private func cell(title: String, showsText: Bool, width: CGFloat, detail: String?, art: String?, airing: Bool, past: Bool, watched: CGFloat,
                       replay: Bool, recording: ProgrammeRecording?, focused: Bool, clipped: Bool) -> some View {
         let tvFocused = focused && isTV
         return HStack(spacing: isTV ? 12 : 8) {
@@ -1193,10 +1376,13 @@ private struct GuideRowView: View {
                     .clipShape(RoundedRectangle(cornerRadius: isTV ? 10 : 7, style: .continuous))
                     .accessibilityHidden(true)
             }
+            if showsText {
             VStack(alignment: .leading, spacing: 2) {
                 Text((clipped ? "‹ " : "") + (replay ? "↺ " : "") + title)
                     .font(.ui(size: metrics.titleSize, airing ? .bold : .semibold))
-                    .lineLimit(isTV || detail?.isEmpty == false ? 1 : 2)
+                    .lineLimit(isTV || detail?.isEmpty == false ? 1
+                               : metrics.titleLines((clipped ? "‹ " : "") + (replay ? "↺ " : "") + title,
+                                                    width: width, padding: 10))
                 if let detail, !detail.isEmpty {
                     Text(detail)
                         .font(.ui(size: metrics.smallSize))
@@ -1204,6 +1390,7 @@ private struct GuideRowView: View {
                         .lineLimit(1)
                         .opacity(isTV ? 0.82 : 0.7)
                 }
+            }
             }
         }
         .foregroundStyle(tvFocused ? Color.ink : Color.cream)

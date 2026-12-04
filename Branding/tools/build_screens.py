@@ -7,7 +7,7 @@ import sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 from brand import *
 
-POSTERS = [  # (title, top colour, bottom colour, motif)
+POSTERS = [  # (title, top color, bottom color, motif)
     ("THE ORCHARD LINE", "#2F6B4F", "#F2C57C", "sun"),
     ("NEON FERRY", "#1B1F4A", "#E0457B", "moon"),
     ("GLASS CANYON", "#7A3B2E", "#F0A65A", "hills"),
@@ -119,7 +119,8 @@ def iphone_home(t):
     g, d = poster(0, 0, W, 470, 4, rx=0, title=False); b += g; defs += d
     b += f'<rect width="{W}" height="470" fill="url(#heroFade)"/>'
     b += status_bar(t, W)
-    wm = "kit/logos/wordmark-dark.svg"
+    name = "wordmark-sunset" if t is SUN else "wordmark-dark"
+    wm = logo_path(name, 38 * 754 / 245)
     b += embed(wm, 18, 52, h=38)
     b += f'<circle cx="{W - 36}" cy="72" r="18" fill="{t["bg"]}" opacity=".55"/>' + icon_glyph("search", W - 36, 72, 18, t["text"])
     b += text("label", "NOW SHOWING", 20, 318, 13, t["gold"], tracking=3.2)
@@ -163,7 +164,7 @@ def player(t):
     cx, cy = W / 2, H / 2
     b += f'<circle cx="{cx}" cy="{cy}" r="38" fill="#000" opacity=".35"/>' + icon_glyph("pause", cx, cy, 40, "#FFF")
     b += icon_glyph("back10", cx - 120, cy, 44, "#FFF") + icon_glyph("fwd10", cx + 120, cy, 44, "#FFF")
-    # scrubber: brand progress colour, cream thumb
+    # scrubber: brand progress color, cream thumb
     y = H - 54
     b += f'<rect x="60" y="{y}" width="{W - 120}" height="5" rx="2.5" fill="#FFF" opacity=".3"/>'
     b += f'<rect x="60" y="{y}" width="{(W - 120) * .62}" height="5" rx="2.5" fill="{t["progress"]}"/>'
@@ -204,14 +205,14 @@ def settings(t, other):
         b += f'<rect x="{x + 12}" y="{y + 12}" width="148" height="56" rx="8" fill="{th["surface"]}"/>'
         b += f'<rect x="{x + 22}" y="{y + 40}" width="52" height="18" rx="6" fill="{th["action"]}"/>'
         b += f'<circle cx="{x + 118}" cy="{y + 50}" r="7" fill="{th["gold"]}"/>'
-        b += marquee_r(x + 80, y + 18, .17, rim=th["cream"], bulb=th["cream"], bulbs=False)
+        b += marquee_r(x + 80, y + 18, .17, rim=th["cream"], small=True)
         b += text("ui-medium", th["name"], x + 14, y + 96, 14, th["text"])
         if sel:
             b += f'<circle cx="{x + 152}" cy="{y + 20}" r="12" fill="{t["focus"]}"/>' + icon_glyph("check", x + 152, y + 20, 14, t["bg"])
     y += 160
     b += text("label", "APP ICON", 36, y, 12, t["muted"], tracking=2)
     y += 12
-    for i, (p, lab) in enumerate([("assets/icons/ios-mid-century.svg", "Mid-Century"), ("assets/icons/ios-sunset.svg", "Sunset")]):
+    for i, (p, lab) in enumerate([("assets/icons/ios-mid-century-small.svg", "Mid-Century"), ("assets/icons/ios-sunset-small.svg", "Sunset")]):
         x = 20 + i * 100
         defs += f'<clipPath id="ai{i}"><rect x="{x}" y="{y}" width="72" height="72" rx="16"/></clipPath>'
         b += f'<g clip-path="url(#ai{i})">{embed(p, x, y, 72, 72)}</g>'
@@ -235,7 +236,8 @@ def tvos_home(t):
     g, d = poster(0, 0, W, 720, 0, rx=0, title=False); b += g; defs += d
     defs += f'<linearGradient id="tvTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{t["bg"]}" stop-opacity=".85"/><stop offset="1" stop-color="{t["bg"]}" stop-opacity="0"/></linearGradient>'
     b += f'<rect width="{W}" height="720" fill="url(#tvFade)"/><rect width="{W}" height="720" fill="url(#tvFadeV)"/><rect width="{W}" height="200" fill="url(#tvTop)"/>'
-    b += embed("kit/logos/wordmark-dark.svg", 90, 60, h=64)
+    name = "wordmark-sunset" if t is SUN else "wordmark-dark"
+    b += embed(logo_path(name, 64 * 754 / 245), 90, 60, h=64)
     # top tabs
     for i, lab in enumerate(["Home", "Live TV", "Library", "Search", "Settings"]):
         x = 760 + i * 170
@@ -307,7 +309,7 @@ def motif_sheet():
     b += ticket(x + 50, y + 90, 380, 170, t["cream"], perf=t["deep"])
     b += text("label", "ADMIT ONE · PAIR THIS DEVICE", x + 80, y + 132, 16, t["deep"], tracking=2)
     b += text("display", "K7Q-4ZP", x + 80, y + 205, 60, t["deep"], tracking=4)
-    b += marquee_r(x + 340, y + 135, .32, bulbs=False)
+    b += marquee_r(x + 340, y + 135, .32, small=True)
     b += text("ui", "Code set in Barlow Condensed Bold", x + 80, y + 240, 13, t["deep"])
     # 4 drive-in empty state
     x, y = 60, 550
@@ -318,7 +320,7 @@ def motif_sheet():
     b += text("ui", "Add a server to fill the lot.", x + 28 + 924 * .36, y + 70 + 250 * .38 + 26, 15, t["deep"], "middle")
     # 5 type + tokens
     x = 1060
-    b += card(x, y, 480, 400, "TYPE + COLOUR", "Barlow Condensed (OFL) · DM Sans (OFL) · Lobster Two in logo only")
+    b += card(x, y, 480, 400, "TYPE + COLOR", "Barlow Condensed (OFL) · DM Sans (OFL) · Lobster Two in logo only")
     b += text("display", "Barlow Condensed", x + 28, y + 110, 44, t["text"])
     b += text("ui", "DM Sans for everything you read", x + 28, y + 150, 22, t["text"])
     for i, (th, ys) in enumerate([(MCM, y + 190), (SUN, y + 280)]):
@@ -336,7 +338,7 @@ def onboarding(t):
     b += f'<g clip-path="url(#obc)"><rect width="{W}" height="430" fill="url(#obsky)"/>' + drive_in(0, 180, W, 250, t) + '</g>'
     b += star(320, 110, 34, t["gold"]) + star(270, 70, 12, t["gold"])
     b += status_bar(t, W)
-    b += embed("kit/logos/wordmark-dark.svg", 40, 470, w=313)
+    b += embed(logo_path("wordmark-dark", 313), 40, 470, w=313)
     b += text("label", "EVERY DAY'S A MATINEE.", W / 2, 600, 16, t["cream"], "middle", tracking=4)
     b += text("ui", "Connect to your Reeltinee server to start.", W / 2, 650, 15, t["muted"], "middle")
     b += button(t, 24, 690, W - 48, 54, "Find my server", True)

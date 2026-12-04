@@ -4,7 +4,7 @@
 
 ## What Reeltinee is
 
-Reeltinee is an app for iPhone, iPad and Apple TV that plays live TV, films and
+Reeltinee is an app for iPhone, iPad and Apple TV that plays live TV, movies and
 series from a Reeltinee server, a media server people run at home. The app
 doesn't include or sell any content: it shows what your server holds.
 
@@ -53,7 +53,8 @@ Its developer receives nothing; see the privacy policy.
 
 ## Contact
 
-CONTACT-TO-BE-CHOSEN-BY-THE-OWNER
+Email [support@reeltinee.app](mailto:support@reeltinee.app). Please don't send
+your server's password; nobody at Reeltinee needs it.
 
 For questions about what a server holds or about your account on it, contact
 that server's operator.

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Download the open-licence fonts the build uses into $REELTINEE_FONTS (default /var/tmp/brandfonts).
-# Fonts are not committed. Licences: Barlow Condensed, DM Sans, Lobster Two are all SIL OFL 1.1.
+# Download the open-license fonts the build uses into $REELTINEE_FONTS (default /var/tmp/brandfonts).
+# Fonts are not committed. Licenses: Barlow Condensed, DM Sans, Lobster Two are all SIL OFL 1.1.
 set -e
 D="${REELTINEE_FONTS:-/var/tmp/brandfonts}"; mkdir -p "$D"; cd "$D"
 G=https://raw.githubusercontent.com/google/fonts/main/ofl

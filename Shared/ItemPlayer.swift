@@ -15,6 +15,30 @@ struct PlayItem: Equatable {
     var runtimeMs: Int64?
     /// A title's trailer file: Reeltinee keeps no watch state for it.
     var trailer = false
+    /// The player's detail line: a film's year and
+    /// first genre, an episode's own title (`title` is its series').
+    var year: Int?
+    var genre: String?
+    var episodeTitle: String?
+
+    /// The title over the scrubber: an episode's own title, else the film's or series'.
+    var heading: String {
+        if kind == "episode", let episodeTitle, !episodeTitle.isEmpty { return episodeTitle }
+        return title
+    }
+
+    /// The line with it: a film's year, genre and length; an episode's
+    /// series, S·E and title.
+    var detailLine: String? {
+        let parts: [String?]
+        switch kind {
+        case "episode": parts = [title == heading ? nil : title, subtitle]
+        case "trailer": parts = [subtitle]
+        default: parts = [year.map(String.init), genre, runtimeMs.flatMap { $0 > 0 ? Format.runtime($0 / 1000) : nil }]
+        }
+        let line = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return line.isEmpty ? nil : line
+    }
 }
 
 /// Plays one film or episode at a time, on the app's one AetherEngine
@@ -232,6 +256,8 @@ final class ItemPlayer: ObservableObject {
         release()
         self.client = client
         self.item = item
+        // Reeltinee Preferred's languages, for the engine's first pick.
+        Task { await PlaybackLanguages.shared.load(client) }
         offsetMs = 0
         restarts = 0
         lastMs = item.startMs
@@ -264,6 +290,24 @@ final class ItemPlayer: ObservableObject {
     var versions: [MediaVersion] {
         guard let all = ticket?.versions, all.count > 1, ticket?.live != true else { return [] }
         return all.filter { $0.streamed != true } + all.filter { $0.streamed == true }
+    }
+
+    /// The sizes the ticket offers besides Auto; none on a channel.
+    var qualities: [Quality] {
+        guard let ticket, !ticket.live else { return [] }
+        return ticket.qualities ?? []
+    }
+
+    /// Plays at another quality (0 for Auto) from where the play is, kept
+    /// for this device. A version Reeltinee chose for the old size is chosen
+    /// again, as when low data mode changes.
+    func pickQuality(_ height: Int) {
+        guard height != QualitySetting.height else { return }
+        QualitySetting.height = height
+        guard let ticket, !ticket.live else { return }
+        lowDataChanged()
+        clearNotice()
+        start(at: here)
     }
 
     /// Plays another version from where the play is, unless it is the one
@@ -321,7 +365,7 @@ final class ItemPlayer: ObservableObject {
     /// end: what the skip button offers (the web's `skippable`).
     var skippable: Segment? {
         guard let ticket, !ticket.live, !seeking else { return nil }
-        let ms = Int64(position * 1000)
+        let ms = Format.ms(position)
         return ticket.segments?.first { $0.type != "credits" && ms >= $0.startMs && ms < $0.endMs - 1000 }
     }
 
@@ -335,7 +379,7 @@ final class ItemPlayer: ObservableObject {
     /// `upNextAt`).
     var offersNext: Bool {
         guard let item, item.kind == "episode", let ticket, !ticket.live, !showsCover else { return false }
-        let dur = Int64(duration * 1000)
+        let dur = Format.ms(duration)
         let at: Int64?
         if let credits = ticket.segments?.first(where: { $0.type == "credits" && (dur <= 0 || $0.startMs >= dur / 2) }) {
             at = credits.startMs
@@ -343,7 +387,7 @@ final class ItemPlayer: ObservableObject {
             at = dur > 60_000 ? dur - 30_000 : nil
         }
         guard let at else { return false }
-        return Int64(position * 1000) >= at
+        return Format.ms(position) >= at
     }
 
     /// Next episode now: this one counts as watched, as when it ends.
@@ -377,7 +421,7 @@ final class ItemPlayer: ObservableObject {
             self.seekWaiting = true
             defer { if !Task.isCancelled { self.seekWaiting = false } }
             do {
-                let res = try await client.seek(ticket.id, positionMs: Int64(target * 1000))
+                let res = try await client.seek(ticket.id, positionMs: Format.ms(target))
                 guard !Task.isCancelled, self.ticket?.id == ticket.id else { return }
                 self.offsetMs = res.offsetMs
                 let local = max(target - Double(res.offsetMs) / 1000, 0)
@@ -393,7 +437,7 @@ final class ItemPlayer: ObservableObject {
                 // was lost: a fresh ticket from the target.
                 guard !Task.isCancelled, self.ticket?.id == ticket.id else { return }
                 self.seekTarget = nil
-                self.start(at: Int64(target * 1000), retry: true)
+                self.start(at: Format.ms(target), retry: true)
                 return
             }
             if !Task.isCancelled { self.seekTarget = nil }
@@ -414,11 +458,20 @@ final class ItemPlayer: ObservableObject {
         if remote { return Cast.shared.reload(at: local) }
         #endif
         engine.stop()
-        try await engine.load(url: url, startPosition: local > 0.5 ? local : nil, options: LoadOptions())
+        try await engine.load(url: url, startPosition: local > 0.5 ? local : nil, options: loadOptions)
+    }
+
+    /// The engine picks its first audio and subtitles by the account's
+    /// playback languages (Reeltinee Preferred; Apple TV
+    /// too).
+    private var loadOptions: LoadOptions {
+        var options = LoadOptions()
+        options.follow(PlaybackLanguages.shared.prefs)
+        return options
     }
 
     func close() {
-        let at = Int64(position * 1000)
+        let at = Format.ms(position)
         seekTask?.cancel()
         startTask?.cancel()
         progressTask?.cancel()
@@ -444,7 +497,7 @@ final class ItemPlayer: ObservableObject {
     /// A new ticket from `ms`. `retry`: asked for because one failed, so
     /// it counts toward the item's retries.
     private func start(at ms: Int64, retry: Bool = false) {
-        let at = Int64(position * 1000)
+        let at = Format.ms(position)
         startTask?.cancel()
         progressTask?.cancel()
         seekTask?.cancel()
@@ -502,7 +555,8 @@ final class ItemPlayer: ObservableObject {
                     ticket = try await client.playItem(item.ref, startMs: ms, startDurationMs: fromMs,
                                                        trailer: item.trailer, version: version,
                                                        versionAuto: !versionPicked, streamedFallback: fallback,
-                                                       convert: convert, lowData: lowData, owned: owned)
+                                                       convert: convert, lowData: lowData, owned: owned,
+                                                       maxHeight: QualitySetting.height)
                 }
                 break
             } catch ClientError.busy(let wait) {
@@ -566,7 +620,7 @@ final class ItemPlayer: ObservableObject {
         }
         #endif
         do {
-            try await engine.load(url: url, startPosition: local > 0.5 ? local : nil, options: LoadOptions())
+            try await engine.load(url: url, startPosition: local > 0.5 ? local : nil, options: loadOptions)
         } catch is CancellationError {
             return // a newer start or a close replaced this load
         } catch {
@@ -595,7 +649,7 @@ final class ItemPlayer: ObservableObject {
 
     /// Where the play is, in item ms: until the ticket shows a frame,
     /// where it was opened.
-    private var here: Int64 { showsCover ? lastMs : Int64(position * 1000) }
+    private var here: Int64 { showsCover ? lastMs : Format.ms(position) }
 
     /// The engine failed on ticket `id`. A streamed copy the server
     /// preferred gives way to the owned copy. Before its first frame it is
@@ -703,7 +757,7 @@ final class ItemPlayer: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled, let self else { return }
-                let ms = Int64(self.position * 1000)
+                let ms = Format.ms(self.position)
                 do {
                     try await client.progress(id, positionMs: ms, paused: !self.playing)
                 } catch ClientError.server(let status, _, _) where status == 404 || status == 410 {
@@ -716,7 +770,7 @@ final class ItemPlayer: ObservableObject {
     }
 
     private func ticketEnded() {
-        let at = Int64(position * 1000)
+        let at = Format.ms(position)
         ticket = nil
         guard restarts < 3 else {
             message = "The server ended this video. Close it and play it again."
@@ -730,7 +784,7 @@ final class ItemPlayer: ObservableObject {
     /// it watched, and an episode goes on to the next one.
     private func ended() {
         guard let item, let client, let ticket else { return }
-        let end = Int64(duration * 1000)
+        let end = Format.ms(duration)
         self.ticket = nil
         progressTask?.cancel()
         Task { await client.stop(ticket.id, positionMs: end) }
@@ -756,7 +810,7 @@ final class ItemPlayer: ObservableObject {
     /// Ends the ticket where it got to (nil: where the player is).
     private func release(at ms: Int64? = nil) {
         guard let ticket, let client else { return }
-        let at = ms ?? Int64(position * 1000)
+        let at = ms ?? Format.ms(position)
         self.ticket = nil
         Task { await client.stop(ticket.id, positionMs: at) }
     }

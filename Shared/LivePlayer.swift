@@ -199,6 +199,8 @@ final class LivePlayer: ObservableObject {
         self.client = client
         self.channel = channel
         self.catchup = catchup
+        // Reeltinee Preferred's languages, for the engine's first pick.
+        Task { await PlaybackLanguages.shared.load(client) }
         // Home's hero and its On now row go by the channels played lately.
         RecentChannels.remember(channel.ref, server: client.serverKey)
         resumeMs = 0
@@ -257,7 +259,7 @@ final class LivePlayer: ObservableObject {
             self.seekWaiting = true
             defer { if !Task.isCancelled { self.seekWaiting = false } }
             do {
-                let res = try await client.seek(ticket.id, positionMs: Int64(target * 1000))
+                let res = try await client.seek(ticket.id, positionMs: Format.ms(target))
                 guard !Task.isCancelled, self.ticket?.id == ticket.id else { return }
                 self.offsetMs = res.offsetMs
                 let local = max(target - Double(res.offsetMs) / 1000, 0)
@@ -282,14 +284,14 @@ final class LivePlayer: ObservableObject {
                 try await self.settle(at: local, url: url)
             } catch ClientError.server(let status, _, _) where status == 404 || status == 410 {
                 guard !Task.isCancelled else { return }
-                self.resumeMs = Int64(target * 1000)
+                self.resumeMs = Format.ms(target)
                 self.ticketEnded(ticket.id)
             } catch {
                 // The server may have moved the session before the answer was
                 // lost, so the playlist and offset can't be trusted: a fresh
                 // ticket from the target.
                 guard !Task.isCancelled, self.ticket?.id == ticket.id else { return }
-                self.resumeMs = Int64(target * 1000)
+                self.resumeMs = Format.ms(target)
                 self.seekTarget = nil
                 self.start()
                 return
@@ -320,6 +322,57 @@ final class LivePlayer: ObservableObject {
         seek(to: position + seconds)
     }
 
+    #if os(iOS)
+    // MARK: Live window
+
+    /// How far back live TV can be paused and scrubbed when the ticket
+    /// doesn't say (`live_window_seconds`, from REELTINEE_LIVE_WINDOW; absent
+    /// for passthrough and from older servers): the server's default, 3
+    /// minutes. The engine keeps that much of what it has played, and the
+    /// scrubber covers what it holds.
+    static let liveWindowSeconds: Double = 180
+
+    /// The live window and where the picture is in it; nil for catch-up,
+    /// on a Cast device, or before the engine holds any of it.
+    var liveWindow: LiveWindowState? {
+        guard catchup == nil, !remote, !showsCover, engine.isLive,
+              let range = engine.seekableLiveRange else { return nil }
+        let end = max(range.upperBound, engine.liveEdgeTime)
+        guard end - range.lowerBound >= 1 else { return nil }
+        let at = min(max(end - engine.behindLiveSeconds, range.lowerBound), end)
+        return LiveWindowState(start: range.lowerBound, end: end, at: at, atEdge: engine.isAtLiveEdge)
+    }
+
+    private var liveSeekTask: Task<Void, Never>?
+
+    /// Moves the picture to `seconds` in the live window; a drag's changes
+    /// settle before the engine seeks.
+    func seekLive(to seconds: Double) {
+        guard let w = liveWindow else { return }
+        let target = min(max(seconds, w.start), w.end)
+        liveSeekTask?.cancel()
+        liveSeekTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            self.lastProgressAt = Date()
+            await self.engine.seek(to: target)
+        }
+    }
+
+    /// Back 10 s or forward 30 s in the live window.
+    func skipLive(_ seconds: Double) {
+        guard let w = liveWindow else { return }
+        seekLive(to: w.at + seconds)
+    }
+
+    /// Back to the live edge.
+    func jumpToLive() {
+        liveSeekTask?.cancel()
+        lastProgressAt = Date()
+        Task { await engine.seekToLiveEdge() }
+    }
+    #endif
+
     func togglePause() {
         #if os(iOS)
         if remote { return Cast.shared.togglePause() }
@@ -332,6 +385,14 @@ final class LivePlayer: ObservableObject {
             lastProgressAt = Date()
             engine.play()
         }
+    }
+
+    /// The viewer paused or played in the Apple TV's own controls, which
+    /// act on the AVPlayer directly: a paused picture is theirs, not a stall.
+    func noteViewerPause(_ paused: Bool) {
+        guard channel != nil else { return }
+        viewerPaused = paused
+        if !paused { lastProgressAt = Date() }
     }
 
     func toggleMute() {
@@ -413,6 +474,14 @@ final class LivePlayer: ObservableObject {
             }
         }
         guard let ticket, !Task.isCancelled else {
+            if let ticket {
+                // A newer tune or a close replaced this one while the ticket
+                // was being opened: end it now rather than leave the server's
+                // session running until it times out. In
+                // its own task, as this one's requests are canceled.
+                let id = ticket.id
+                Task { await client.stop(id) }
+            }
             if !Task.isCancelled {
                 if recovering { return retuneLater("the server stayed busy") }
                 message = "The server stayed busy. Try again in a minute."
@@ -444,7 +513,14 @@ final class LivePlayer: ObservableObject {
             }
             // The default (loopback) path: a live remote playlist is rerouted
             // to the engine's own ingest, which decodes what AVPlayer can't.
-            try await engine.load(url: url, options: LoadOptions(isLive: true, liveJoinProfile: .fastZap))
+            var options = LoadOptions(isLive: true, liveJoinProfile: .fastZap)
+            #if os(iOS)
+            // The window the server keeps, to pause and scrub back in.
+            options.dvrWindowSeconds = ticket.liveWindowSeconds.flatMap { $0 > 0 ? $0 : nil } ?? Self.liveWindowSeconds
+            #endif
+            // The account's playback languages (Apple TV too).
+            options.follow(PlaybackLanguages.shared.prefs)
+            try await engine.load(url: url, options: options)
         } catch is CancellationError {
             return // a newer tune or a close replaced this load
         } catch {
@@ -491,12 +567,12 @@ final class LivePlayer: ObservableObject {
 
     private func report(live: Int64) -> (Int64, Bool) {
         guard catchup != nil else { return (live, false) }
-        return (Int64(position * 1000), !playing)
+        return (Format.ms(position), !playing)
     }
 
     private func ticketEnded(_ id: String) {
         guard ticket?.id == id else { return }
-        if catchup != nil, seekTarget == nil { resumeMs = Int64(position * 1000) }
+        if catchup != nil, seekTarget == nil { resumeMs = Format.ms(position) }
         seekTarget = nil
         ticket = nil
         retune("the server ended the ticket")
@@ -621,7 +697,7 @@ extension LivePlayer: CastHost {
     func castBegan() {
         guard channel != nil, !remote else { return }
         // A catch-up goes on where it got to; live is live either way.
-        if catchup != nil { resumeMs = Int64(position * 1000) }
+        if catchup != nil { resumeMs = Format.ms(position) }
         PictureInPicture.shared.stop()
         // start() stops the engine and ends the local ticket.
         remote = true
@@ -630,7 +706,7 @@ extension LivePlayer: CastHost {
 
     func castEnded() {
         guard remote else { return }
-        if catchup != nil { resumeMs = Int64(position * 1000) }
+        if catchup != nil { resumeMs = Format.ms(position) }
         remote = false
         playing = false
         guard channel != nil else { return }

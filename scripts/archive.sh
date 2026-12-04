@@ -16,8 +16,9 @@
 # (-allowProvisioningUpdates), so no certificate or profile is kept anywhere.
 #
 # BUILD_NUMBER overrides the build number, which is otherwise the UTC time,
-# YYYYMMDD.HHMM: always rising, the same scheme for both apps, no history
-# needed (CI checks out one commit).
+# YYMMDD.HHMM (scripts/build-number.sh): always rising, the same scheme for
+# both apps, no history needed (CI checks out one commit), and each part
+# short enough for the Google Cast SDK.
 # Archives: build/archives/Reeltinee-<ios|tv>.xcarchive.
 set -eu
 cd "$(dirname "$0")/.."
@@ -32,7 +33,7 @@ for arg in "$@"; do
     esac
 done
 
-BUILD_NUMBER=${BUILD_NUMBER:-$(date -u +%Y%m%d.%H%M)}
+BUILD_NUMBER=${BUILD_NUMBER:-$(scripts/build-number.sh)}
 OUT=build/archives
 
 if [ $signed = 1 ]; then

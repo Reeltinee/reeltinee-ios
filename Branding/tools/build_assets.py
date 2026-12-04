@@ -11,15 +11,16 @@ import sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 from brand import *
 
-KIT = "kit"
+from build_marquee_board import marquee_board
+from check_marquee import check
 
 # ---------- iOS icons ----------
 def mcm_icon(small=False):
     t = MCM
     b = f'<rect width="1024" height="1024" fill="{t["deep"]}"/><path d="M0 0 H1024 V245.76 L0 798.72Z" fill="{t["primary"]}"/>'
     if small:
-        # bigger R, thicker rim, 8 big bulbs, no sparkle
-        b += marquee_r(88, 70, 3.7, rim_w=10, small=True)
+        # bigger R, thicker rim, larger bulbs, no sparkle
+        b += marquee_r(88, 70, 3.7, small=True)
     else:
         b += marquee_r(166, 130, 3) + star(850, 170, 64, t["gold"])
     return svg(1024, 1024, b)
@@ -34,9 +35,9 @@ def sunset_icon(small=False):
     b += '<path d="M0 737.28 L286.72 600 563.2 716.8 798.72 630 1024 727.04 V1024 H0Z" fill="#36243D"/>'
     b += '<path d="M0 860 C260 820 420 900 640 870 C820 845 920 840 1024 860 V1024 H0Z" fill="#201521"/>'
     if small:
-        b += marquee_r(88, 70, 3.7, rim="#F6E8D6", bulb="#F6E8D6", rim_w=10, small=True)
+        b += marquee_r(88, 70, 3.7, rim="#F6E8D6", small=True)
     else:
-        b += marquee_r(166, 130, 3, rim="#F6E8D6", bulb="#F6E8D6") + star(850, 170, 64, "#F6E8D6")
+        b += marquee_r(166, 130, 3, rim="#F6E8D6") + star(850, 170, 64, "#F6E8D6")
     return svg(1024, 1024, b, defs)
 
 # ---------- tvOS layers (1280x768) ----------
@@ -62,7 +63,7 @@ def tv_layers(t, sunset=False):
     star_c = t["gold"] if not sunset else t["cream"]
     mid = star(1010, 165, 95, star_c) + star(1120, 290, 38, star_c) + star(220, 150, 30, star_c)
     mid += swoosh(300, 660, 1000, 640, 30, 22, t["brand"] if not sunset else t["gold"])
-    front = marquee_r(352, 96, 2.5, rim=t["cream"], bulb=t["cream"])
+    front = marquee_r(352, 96, 2.5, rim=t["cream"])
     return defs, back, mid, front
 
 def write_tv(theme, t, sunset=False):
@@ -105,7 +106,7 @@ def board_small():
     b += label("FIX 4 · SMALL-SIZE ICON", 60, 70, 34, "#FFF", "start", "display", 3)
     rows = [("BEFORE: kit icons scaled down",
              "kit/icons/app-mid-century.svg", "kit/icons/app-mid-century.svg", "kit/icons/app-sunset.svg"),
-            ("AFTER: full icon above 87 px; small variant (bigger R, 8 bulbs, no sparkle) at 87 px and below",
+            ("AFTER: full icon above 87 px; small variant (bigger R, larger bulbs, no sparkle) at 87 px and below",
              "assets/icons/ios-mid-century.svg", "assets/icons/ios-mid-century-small.svg", "assets/icons/ios-sunset-small.svg")]
     i = 0
     for row, (title, big, small, sun) in enumerate(rows):
@@ -177,7 +178,28 @@ def board_tv(after_layers):
     b += text("ui", "Exports: 400×240 and 800×480 (App Icon), 1280×768 (App Store); all three layers for each.", 60, 1050, 18, "#BBB")
     return svg(W, H, b, defs_a)
 
+def write_logos():
+    for name in ("marquee-r", "marquee-r-mono", "wordmark-dark", "wordmark-light", "wordmark-sunset"):
+        with open(os.path.join(ROOT, "kit", "logos", f"{name}.svg")) as file:
+            source = file.read()
+        # The first path and consecutive circles are exactly the R. Keep the
+        # enclosing placement, script, swoosh and starburst byte for byte.
+        mark = re.search(r'(<path [^>]+/>)(?:<circle [^>]+/>)*', source)
+        ink = dict(re.findall(r'([\w-]+)="([^"]+)"', mark[1]))
+        bulb = re.search(r'<circle [^>]*fill="([^"]+)"', mark.group())
+        mono = name.endswith("-mono")
+        for small in ((False,) if mono else (False, True)):
+            drawn = marquee_r(0, 0, 1, face=ink["fill"], rim=ink["stroke"],
+                              bulb=bulb[1] if bulb else None, small=small, bulbs=not mono)
+            body = drawn[drawn.index(">") + 1:-len("</g>")]
+            suffix = "-small" if small else ""
+            write(f"assets/logos/{name}{suffix}.svg", source[:mark.start()] + body + source[mark.end():])
+
+
 if __name__ == "__main__":
+    if not all([check(False), check(True)]):
+        sys.exit(1)
+    write_logos()
     write("assets/icons/ios-mid-century.svg", mcm_icon())
     write("assets/icons/ios-mid-century-small.svg", mcm_icon(small=True))
     write("assets/icons/ios-sunset.svg", sunset_icon())
@@ -188,4 +210,5 @@ if __name__ == "__main__":
     write("mockups/fixes/2-tvos-layers.svg", board_tv(mcm))
     write("mockups/fixes/3-button-contrast.svg", board_buttons())
     write("mockups/fixes/4-small-icon.svg", board_small())
+    write("mockups/fixes/5-marquee-bulbs.svg", marquee_board())
     print("ok")

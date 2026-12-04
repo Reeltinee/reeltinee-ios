@@ -69,6 +69,21 @@ extension GuideRow {
     func airing(at now: Date) -> Programme? {
         programmes.first { $0.start <= now && now < $0.stop }
     }
+
+    /// What's on now and the program after it, as the web's phone list
+    /// has them (nowNextOf): with nothing on, the next to start.
+    func nowNext(at now: Date) -> (now: Programme?, next: Programme?) {
+        if let on = airing(at: now) {
+            return (on, programmes.first { $0.start >= on.stop })
+        }
+        return (nil, programmes.first { $0.start > now })
+    }
+
+    /// When this row's now or next changes: what's on ends, or the next starts.
+    func boundary(after now: Date) -> Date? {
+        let (on, next) = nowNext(at: now)
+        return on?.stop ?? next?.start
+    }
 }
 
 /// The Live TV guide's state: the channels of one category in pages, the
@@ -397,6 +412,10 @@ final class GuideModel: ObservableObject {
     }
 
     // MARK: Time
+
+    /// The clock now, rather than at the next 30 s tick: the phone list
+    /// calls it at a program's end.
+    func tickNow() { tick() }
 
     private func tick() {
         now = Date()

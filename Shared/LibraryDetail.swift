@@ -663,7 +663,8 @@ struct ItemDetailView: View {
         let isEpisode = (d?.kind ?? item.kind) == "episode"
         player.play(PlayItem(ref: item.ref, kind: d?.kind ?? item.kind, title: d?.title ?? item.title,
                              subtitle: isEpisode ? Format.episode(season: nil, number: d?.number ?? item.number, title: nil) : nil,
-                             startMs: ms, runtimeMs: d?.runtimeSeconds.map { $0 * 1000 }),
+                             startMs: ms, runtimeMs: d?.runtimeSeconds.map { $0 * 1000 },
+                             year: d?.year ?? item.year, genre: (d?.genres ?? item.genres)?.first),
                     client: client)
     }
 
@@ -1033,7 +1034,8 @@ extension ItemPlayer {
         play(PlayItem(ref: ep.ref, kind: "episode", title: series,
                       subtitle: Format.episode(season: season, number: ep.number, title: ep.title),
                       startMs: ms,
-                      runtimeMs: (detail?.runtimeSeconds).map { $0 * 1000 } ?? ep.durationMs),
+                      runtimeMs: (detail?.runtimeSeconds).map { $0 * 1000 } ?? ep.durationMs,
+                      episodeTitle: ep.title),
              client: client)
     }
 }

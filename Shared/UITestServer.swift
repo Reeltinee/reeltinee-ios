@@ -26,10 +26,7 @@ enum UITestMode {
     static let oldServer = ProcessInfo.processInfo.arguments.contains(oldServerArgument)
     /// Play the launch animation even so (the screenshot tests).
     static let intro = ProcessInfo.processInfo.arguments.contains("-ReeltineeUITestIntro")
-    /// Home's carousel holds still, as under Reduce Motion (tests that
-    /// read the first slide).
-    static let stillHero = ProcessInfo.processInfo.arguments.contains("-ReeltineeUITestStillHero")
-    /// The App Store screenshots' fuller, drawn catalogue (Shared/StoreFixture.swift).
+    /// The App Store screenshots' fuller, drawn catalog (Shared/StoreFixture.swift).
     static let storeShots = ProcessInfo.processInfo.arguments.contains("-ReeltineeStoreShots")
 
     /// A client of the canned server, signed in or not.
@@ -43,7 +40,6 @@ enum UITestMode {
     static let noServer = false
     static let oldServer = false
     static let intro = false
-    static let stillHero = false
     static let storeShots = false
     #endif
 }
@@ -83,12 +79,14 @@ final class FixtureServer: URLProtocol {
         static let newsNow = "The Evening Report"
         static let sportsNow = "Match of the Week"
         static let film = "The Long Light"
-        static let series = "Harbour Lights"
+        static let series = "Harbor Lights"
         static let episode = "Pilot"
         static let genre = "Drama"
+        static let topRated = "The Quiet Hours"
     }
 
     private static let polls = Counter()
+    private static let slowSearches = Counter()
 
     private final class Counter: @unchecked Sendable {
         private let lock = NSLock()
@@ -116,6 +114,8 @@ final class FixtureServer: URLProtocol {
             // Pending once, so the code stays on screen a moment.
             if polls.next() < 2 { return ok(["status": "pending", "interval": 2]) }
             return ok(tokens(status: "approved"))
+        case ("POST", "/api/v1/auth/pair/cancel"):
+            return (204, Data())
         case ("POST", "/api/v1/auth/refresh"):
             return ok(tokens(status: nil))
         case ("POST", "/api/v1/auth/logout"):
@@ -147,6 +147,12 @@ final class FixtureServer: URLProtocol {
             return ok(["items": [series]])
         case ("GET", "/api/v1/search"):
             let text = (q("q") ?? "").lowercased()
+            // "slow": a source late on the first answer,
+            // in time for the next, as the search UI test needs.
+            if text == "slow" {
+                return slowSearches.next() < 3 ? ok(["items": [film], "incomplete": true])
+                                               : ok(["items": [film, series]])
+            }
             return ok(["items": [film, series].filter { ($0["title"] as? String ?? "").lowercased().contains(text) }])
         case ("GET", "/api/v1/recordings"):
             return ok(["recordings": [J]()])
@@ -264,7 +270,7 @@ final class FixtureServer: URLProtocol {
                 "directors": ["Ana Ruiz"], "cast": ["Sam Okafor"], "played": false, "favorite": false,
             ]) { $1 }
         case "s-harbour":
-            return series.merging(["overview": "A harbour town's long summer.", "favorite": false]) { $1 }
+            return series.merging(["overview": "A harbor town's long summer.", "favorite": false]) { $1 }
         case "e-pilot":
             return episode.merging(["runtime_seconds": 2700, "played": false]) { $1 }
         default:
@@ -275,14 +281,22 @@ final class FixtureServer: URLProtocol {
     private static var home: J {
         let news = channel(channels[0])
         let sports = channel(channels[1])
+        // Top rated you haven't seen needs a film not in Continue Watching.
+        let topRated = film.merging(["ref": "m-top-rated", "title": Names.topRated, "rating": 8.7]) { $1 }
         var watching = film
         watching["position_ms"] = 1_800_000
         watching["duration_ms"] = 6_420_000
         let rows: [J] = [
-            ["id": "favorites", "title": "Favorites", "items": [news]],
+            ["id": "favorites", "title": "Favorites", "items": [news, series]],
             ["id": "on_now", "title": "On now", "items": [news, sports]],
             ["id": "continue_watching", "title": "Continue watching", "items": [watching]],
             ["id": "recently_added", "title": "Recently added", "items": [film, series]],
+            // Home's rows since 2026-12-01: a series to start, and
+            // recently added split by kind.
+            ["id": "top_rated", "title": "Top rated you haven't seen", "items": [topRated]],
+            ["id": "start_series", "title": "Start a series", "items": [series.merging(["rating": 8.4]) { $1 }]],
+            ["id": "new_films", "title": "New films", "items": [film]],
+            ["id": "new_series", "title": "New episodes", "items": [series]],
         ]
         return ["rows": rows]
     }

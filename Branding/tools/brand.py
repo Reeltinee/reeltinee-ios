@@ -8,6 +8,7 @@ Fonts (download with tools/fetch-fonts.sh, never committed):
   Lobster Two       OFL 1.1   logo script only (already outlined in the kit's wordmark)
 """
 import math, os, re
+from marquee import R_PATH, SMALL_MAX_PX, bulb_centres, bulb_style
 from fontTools.ttLib import TTFont
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
@@ -31,18 +32,11 @@ SUN = dict(
     gold="#F6B347", progress="#F6B347",
 )
 
-R_PATH = ("M52 20 H142 C192 20 214 48 205 84 C200 108 183 125 159 135 L207 205 H150 L109 143 H91 "
-          "L74 205 H22 L66 62 H39 Z M105 61 L93 105 H129 C146 105 157 96 160 82 C163 69 154 61 138 61 Z")
-R_BULBS = [(65, 41), (94, 41), (123, 41), (151, 42), (177, 55), (183, 80), (169, 105), (144, 122),
-           (111, 123), (76, 83), (68, 111), (59, 141), (50, 171), (42, 190), (139, 152), (155, 175),
-           (170, 191)]
-# Small-size set: fewer, larger bulbs on the same strokes
-R_BULBS_SMALL = [(80, 41), (137, 41), (180, 68), (156, 116), (72, 98), (56, 155), (42, 190), (165, 185)]
-
-
-def marquee_r(x, y, scale, face="#D94A3A", rim="#F7E9DB", bulb="#F7E9DB", rim_w=7,
+def marquee_r(x, y, scale, face="#D94A3A", rim="#F7E9DB", bulb=None,
               small=False, bulbs=True, shadow=None, shadow_off=(0, 0)):
     """Kit R in its 240 box placed at (x, y) with scale."""
+    r, rim_w = bulb_style(small)
+    bulb = rim if bulb is None else bulb
     g = f'<g transform="translate({x} {y}) scale({scale})">'
     if shadow:
         g += (f'<path d="{R_PATH}" transform="translate({shadow_off[0]} {shadow_off[1]})" fill="{shadow}" '
@@ -50,8 +44,7 @@ def marquee_r(x, y, scale, face="#D94A3A", rim="#F7E9DB", bulb="#F7E9DB", rim_w=
     g += (f'<path d="{R_PATH}" fill="{face}" fill-rule="evenodd" stroke="{rim}" '
           f'stroke-width="{rim_w}" stroke-linejoin="round"/>')
     if bulbs:
-        pts, r = (R_BULBS_SMALL, 10.5) if small else (R_BULBS, 6.5)
-        g += "".join(f'<circle cx="{a}" cy="{b}" r="{r}" fill="{bulb}"/>' for a, b in pts)
+        g += "".join(f'<circle cx="{a}" cy="{b}" r="{r}" fill="{bulb}"/>' for a, b in bulb_centres(small))
     return g + "</g>"
 
 
@@ -202,6 +195,13 @@ def text(style, s, x, y, size, fill, anchor="start", tracking=0, opacity=1):
 
 
 # ---------- files ----------
+def logo_path(name, width):
+    """Select a logo by the rendered pixel width of its 240-unit R box."""
+    r_width = width * 240 / 754 if name.startswith("wordmark-") else width
+    suffix = "-small" if r_width <= SMALL_MAX_PX and name != "marquee-r-mono" else ""
+    return f"assets/logos/{name}{suffix}.svg"
+
+
 def embed(path, x, y, w=None, h=None):
     """Inline another SVG file (e.g. the kit wordmark) at x,y scaled to width w or height h."""
     src = open(os.path.join(ROOT, path)).read()

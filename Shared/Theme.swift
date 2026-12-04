@@ -5,11 +5,11 @@ import UIKit
 
 // Reeltinee's look (Branding/UI-MOTIF.md, Branding/tokens/reeltinee.json):
 // dark only, two themes with the same layout, Mid-Century Modern by
-// default and Sunset Matinee the alternative. The app's colours
+// default and Sunset Matinee the alternative. The app's colors
 // (Color.ink, Color.cream, ...) read the chosen theme; RootView rebuilds
 // the screens when it changes, so every view picks the new one up.
 
-/// One theme's colour tokens, as 0xRRGGBB. Every text pair passes WCAG AA
+/// One theme's color tokens, as 0xRRGGBB. Every text pair passes WCAG AA
 /// (Branding/tools/contrast.py; re-run it after any change here).
 struct Palette: Equatable {
     let background: UInt32
@@ -93,7 +93,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
 }
 
-/// The theme in use, for the colours to read.
+/// The theme in use, for the colors to read.
 enum Theme {
     nonisolated(unsafe) static var current: AppTheme = .stored
     /// Increase Contrast is on (Accessibility, Display & Text Size; on
@@ -104,7 +104,7 @@ enum Theme {
 }
 
 /// Settings' theme switch. Changing it saves the choice, points the
-/// colours at it, and re-themes the system bars; RootView rebuilds the
+/// colors at it, and re-themes the system bars; RootView rebuilds the
 /// screens on `theme`.
 @MainActor
 final class ThemeStore: ObservableObject {
@@ -119,7 +119,7 @@ final class ThemeStore: ObservableObject {
         }
     }
 
-    /// Increase Contrast, as the colours read it. RootView rebuilds the
+    /// Increase Contrast, as the colors read it. RootView rebuilds the
     /// screens on it, as on `theme`.
     @Published private(set) var increasedContrast: Bool
 
@@ -151,7 +151,7 @@ final class ThemeStore: ObservableObject {
     }
 }
 
-// MARK: - Colours
+// MARK: - Colors
 
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
@@ -188,7 +188,7 @@ extension Color {
     /// Watch progress, the scrubber's fill.
     static var reeltineeProgress: Color { Color(hex: Theme.palette.progress) }
     /// Secondary text over art (a hero's year and runtime): translucent
-    /// white, or under Increase Contrast the full text colour.
+    /// white, or under Increase Contrast the full text color.
     static var overArt: Color { Theme.increasedContrast ? cream : .white.opacity(0.78) }
     /// A dark plate behind a label on art (a card's channel number).
     static var plate: Color { .black.opacity(Theme.increasedContrast ? 0.75 : 0.45) }
@@ -207,7 +207,7 @@ extension UIColor {
 
 /// Barlow Condensed for display (titles, section headers, eyebrows,
 /// pairing codes) and DM Sans for everything read, both SIL OFL 1.1 and
-/// bundled (Support/Shared/Fonts, with their licences). Sizes follow the
+/// bundled (Support/Shared/Fonts, with their licenses). Sizes follow the
 /// text styles, so Dynamic Type still scales them; a font that didn't load
 /// falls back to the system's at the same size.
 enum BrandFont {

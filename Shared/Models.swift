@@ -20,6 +20,12 @@ struct PairStart: Decodable {
 
 /// /auth/pair/poll answers {"status":"pending"} until someone approves, then
 /// the tokens with status "approved".
+/// POST /api/v1/auth/pair/lookup: the TV waiting with a code.
+struct PairDevice: Decodable {
+    let deviceName: String
+    let deviceKind: String
+}
+
 struct PairPoll: Decodable {
     let status: String?
     let interval: Int?
@@ -141,6 +147,12 @@ struct Preferences: Decodable {
     var favoritesFirst: Bool?
     var hiddenChannels: [String]?
     var guideCategory: String?
+    /// The playback languages (Settings → Playback on the web): Reeltinee
+    /// Preferred's audio language (ISO 639), whether subtitles are on
+    /// ("on" or "off") and their language.
+    var audioLanguage: String?
+    var subtitles: String?
+    var subtitleLanguage: String?
 }
 
 struct PlayRequest: Encodable {
@@ -202,6 +214,23 @@ struct Ticket: Decodable {
     /// owned one (its prefer_streamed setting): no fallback. A player that
     /// can't play it asks again with `owned` (absent: false).
     var streamedPreferred: Bool?
+    /// The picture sizes below the source's the player may offer besides
+    /// Auto, tallest first (1080p, 720p, 480p), each converted on the
+    /// server; a play asks for one with `max_height`. Absent from an older
+    /// server, or when there is none.
+    var qualities: [Quality]?
+    /// A live ticket's rewind window, REELTINEE_LIVE_WINDOW in seconds (180
+    /// unless set). Absent for passthrough, catch-up and films, and from
+    /// older servers.
+    var liveWindowSeconds: Double?
+}
+
+/// A picture size a ticket offers (Ticket.qualities).
+struct Quality: Decodable, Equatable, Identifiable {
+    let height: Int
+    let label: String
+
+    var id: Int { height }
 }
 
 /// One of an item's versions (Ticket.versions). The ID is opaque: it goes

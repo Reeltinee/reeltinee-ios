@@ -119,12 +119,16 @@ final class PictureInPicture: NSObject, ObservableObject, AVPictureInPictureCont
 /// open the window (no picture yet, or a device without it).
 struct PictureInPictureButton: View {
     @ObservedObject private var pip = PictureInPicture.shared
+    /// In a round plate, as the iPhone player's top row.
+    var round = false
 
     var body: some View {
         if pip.possible || pip.active {
             Button { pip.toggle() } label: {
                 Image(systemName: pip.active ? "pip.exit" : "pip.enter")
-                    .font(.brand(.title3, .semibold))
+                    .font(round ? .system(size: 17, weight: .semibold) : .brand(.title3, .semibold))
+                    .frame(width: round ? 40 : 44, height: round ? 40 : 44)
+                    .background(round ? Color(white: 0.32).opacity(0.55) : .clear, in: Circle())
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel(pip.active ? "Exit Picture in Picture" : "Picture in Picture")

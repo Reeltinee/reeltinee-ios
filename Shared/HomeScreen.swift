@@ -3,14 +3,11 @@ import SwiftUI
 /// Sizes of Home's own pieces; the rest are the library's.
 enum HomeMetrics {
     #if os(tvOS)
-    /// An On now card's width (16:9).
-    static let card: CGFloat = 390
     /// tvOS's smallest text, caption2.
     static let badgeFont: CGFloat = 23
     static let badgeInset: CGFloat = 14
     static let bar: CGFloat = 5
     #else
-    static let card: CGFloat = LibraryMetrics.pad ? 240 : 170
     static let badgeFont: CGFloat = LibraryMetrics.pad ? 13 : 11
     static let badgeInset: CGFloat = LibraryMetrics.pad ? 10 : 8
     static let bar: CGFloat = LibraryMetrics.pad ? 4 : 3
@@ -40,8 +37,7 @@ private struct HomeScreen: View {
 
     var body: some View {
         NavigationStack {
-            HomePage(model: model, client: client,
-                     playerUp: items.item != nil || live.channel != nil, liveUp: live.channel != nil)
+            HomePage(model: model, client: client)
                 .navigationDestination(for: LibraryRoute.self) { route in
                     libraryDestination(route, client: client)
                 }
@@ -50,7 +46,7 @@ private struct HomeScreen: View {
         .task { await model.load() }
         // What's on the shown channels, asked again as programs end.
         .task(id: model.asked) { await model.follow(model.asked) }
-        // A channel played: the hero and the row go by it once the player closes.
+        // A channel played: Continue Watching's live cards go by it once the player closes.
         .onChange(of: live.channel == nil) { _, closed in
             if closed { model.readRecent() }
         }
@@ -68,17 +64,18 @@ private struct HomeScreen: View {
 private struct HomePage: View {
     @ObservedObject var model: HomeModel
     let client: ReeltineeClient
-    /// A film, episode or channel is playing over Home.
-    let playerUp: Bool
-    let liveUp: Bool
     @Environment(\.selectTab) private var selectTab
-    /// The hero has scrolled away: the status bar gets its band.
+    /// The header has scrolled away: the status bar gets its band.
     @State private var scrolled = false
-    /// The height the hero's text needs at the current text size (HeroFit).
-    @State private var heroNeeds: [String: CGFloat] = [:]
-    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The Continue Watching card with focus (Apple TV), by its id.
+    @FocusState private var focused: String?
+    /// The card the backdrop shows: the last one focused in the row, kept
+    /// while focus is in a row below.
+    @State private var shown: String?
+    /// The first card has been given focus once, when the row first came.
+    @State private var focusedFirst = false
 
-    /// Apple TV, or an iPhone on its side: text beside the art, not under it.
+    /// Apple TV, or an iPhone on its side.
     private static func isWide(_ size: CGSize) -> Bool {
         #if os(tvOS)
         return true
@@ -89,28 +86,19 @@ private struct HomePage: View {
 
     var body: some View {
         GeometryReader { geo in
-            let full = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
             let topInset = WindowInsets.top(else: geo.safeAreaInsets.top)
             let wide = Self.isWide(geo.size)
-            let hero = HeroFit.height(heroHeight(full: full, safe: full - topInset - geo.safeAreaInsets.bottom,
-                                                 topInset: topInset, wide: wide),
-                                      needs: heroNeeds.values.max() ?? 0, topInset: topInset)
-            let scrimAt = model.heroKnown && !model.heroes.isEmpty ? hero - topInset - 8 : 1
             let side = wide ? max(geo.safeAreaInsets.leading, geo.safeAreaInsets.trailing) : 0
+            let fullWidth = geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing
             ZStack(alignment: .top) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        top(topInset: topInset, height: hero, wide: wide, side: side)
-                            .environment(\.heroNeeds) { id, h in
-                                if abs((heroNeeds[id] ?? 0) - h) > 0.5 { heroNeeds[id] = h }
-                            }
-                            // Every slide measures again at a new text size.
-                            .onChange(of: typeSize) { heroNeeds = [:] }
+                        top(topInset: topInset, side: side, fullWidth: fullWidth)
+                            .onAppear { model.noteShown() }
                         rows
-                            .padding(.top, wide ? 8 : 18)
+                            .padding(.top, LibraryMetrics.rowGap)
                             .padding(.bottom, 40)
                             .padding(.horizontal, side)
-                            .environment(\.homePageSide, side)
                     }
                 }
                 #if os(tvOS)
@@ -120,7 +108,7 @@ private struct HomePage: View {
                 .refreshable { await model.load() }
                 .libraryBottomMargin()
                 .onScrollGeometryChange(for: Bool.self) { g in
-                    g.contentOffset.y + g.contentInsets.top > scrimAt
+                    g.contentOffset.y + g.contentInsets.top > 1
                 } action: { _, now in
                     scrolled = now
                 }
@@ -134,70 +122,75 @@ private struct HomePage: View {
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
-    }
-
-    /// As the library's on a phone; on Apple TV about two thirds of the
-    /// screen, so the On now row shows under it.
-    private func heroHeight(full: CGFloat, safe: CGFloat, topInset: CGFloat, wide: Bool) -> CGFloat {
         #if os(tvOS)
-        return full * 0.66
-        #else
-        return wide ? max(safe + topInset - 64, 240) : min(max(full * 0.66, 430), LibraryMetrics.heroCap)
+        .onChange(of: focused) { _, id in
+            if let id, model.continueCards.contains(where: { $0.id == id }) { shown = id }
+        }
+        // Home opens on the first Continue Watching card.
+        .onChange(of: model.continueCards.first?.id, initial: true) { _, first in
+            guard !focusedFirst, let first else { return }
+            focusedFirst = true
+            focused = first
+        }
         #endif
     }
 
-    // MARK: Hero
+    /// The card the backdrop and the text over it show.
+    private var featured: HomeModel.ContinueCard? {
+        let cards = model.continueCards
+        return cards.first { $0.id == shown } ?? cards.first
+    }
+
+    // MARK: Top
+
+    /// The header, then on Apple TV the focused card's title over its wide
+    /// art, then Continue Watching.
+    @ViewBuilder
+    private func top(topInset: CGFloat, side: CGFloat, fullWidth: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RootHeader(topInset: topInset, side: side)
+            #if os(tvOS)
+            FeaturedInfo(card: featured, client: client)
+                .frame(height: 330, alignment: .bottomLeading)
+                .padding(.horizontal, LibraryMetrics.gutter + side)
+                .padding(.bottom, 24)
+            #endif
+            continueRow
+                .padding(.horizontal, side)
+                .padding(.top, 18)
+        }
+        #if os(tvOS)
+        // 16:9 the width of the screen, never a portrait poster; it fades
+        // into the page under the row.
+        .background(alignment: .top) {
+            FeaturedBackdrop(card: featured, client: client)
+                .frame(width: fullWidth, height: fullWidth * 9 / 16)
+                .allowsHitTesting(false)
+        }
+        #endif
+    }
 
     @ViewBuilder
-    private func top(topInset: CGFloat, height: CGFloat, wide: Bool, side: CGFloat) -> some View {
-        if !model.heroKnown {
-            SkeletonBlock(corner: 0)
-                .frame(height: height)
-                .overlay(alignment: .topLeading) { topBar(topInset: topInset, wide: wide, side: side) }
-        } else if !model.heroes.isEmpty {
-            HeroCarousel(slides: model.heroes, height: height, wide: wide, side: side,
-                         playerUp: playerUp, liveUp: liveUp) { hero in
-                switch hero {
-                case .live(let channel, let programme):
-                    LiveHeroView(channel: channel, programme: programme, client: client,
-                                 height: height, wide: wide, side: side,
-                                 watch: { play(channel) }, guide: { selectTab(.live) })
-                case .title(let pick):
-                    HeroView(pick: pick, client: client, height: height, wide: wide, side: side)
+    private var continueRow: some View {
+        let cards = model.continueCards
+        if !model.loaded {
+            SkeletonShelf(title: "Continue Watching", wide: true)
+        } else if !cards.isEmpty {
+            CardRow(title: "Continue Watching") {
+                ForEach(cards) { card in
+                    ContinueTile(card: card, client: client, action: { open(card) }, focus: $focused) {
+                        if case .live(let live) = card { liveMenu(live) }
+                    }
                 }
             }
-            .overlay(alignment: .topLeading) { topBar(topInset: topInset, wide: wide, side: side) }
-            .onAppear { model.noteHeroShown() }
-        } else {
-            topBar(topInset: topInset, wide: false, side: side)
-                .padding(.bottom, 16)
-                .onAppear { model.noteHeroShown() }
         }
-    }
-
-    /// The wordmark and the search button over the hero's top, on iPhone.
-    /// Apple TV has its tab bar there.
-    @ViewBuilder
-    private func topBar(topInset: CGFloat, wide: Bool, side: CGFloat) -> some View {
-        #if os(iOS)
-        HStack {
-            if !wide { Wordmark() }
-            Spacer()
-            SearchButton()
-        }
-        .padding(.horizontal, LibraryMetrics.gutter + side)
-        // The 44 pt search target keeps its circle where the 40 pt one was.
-        .padding(.top, topInset + 4)
-        #else
-        Color.clear.frame(height: 80)
-        #endif
     }
 
     // MARK: Rows
 
     private var rows: some View {
         rowStack
-            // Continue watching and Up next cards' long-press menu.
+            // Continue Watching cards' long-press menu.
             .environment(\.homeItemMenu, HomeItemMenu(
                 markPlayed: { item in Task { await model.markPlayed(item.ref) } },
                 favorite: { ref in Task { await model.addFavorite(ref) } }))
@@ -215,47 +208,49 @@ private struct HomePage: View {
                 ErrorPanel(message: error) { Task { await model.load() } }
             }
             // A refresh failed after Home had loaded: what's here is from
-            // before, On now included, and Home says so.
+            // before, and Home says so.
             if let problem = model.refreshError, model.library != nil {
                 RefreshNotice(message: problem, since: model.lastLoaded) { Task { await model.load() } }
             }
-            if model.rowLoading && !model.rowRefs.isEmpty {
-                SkeletonShelf(title: "On now", wide: true)
-            } else if !model.cards.isEmpty {
-                OnNowRow(model: model, cards: model.cards, client: client, play: play, guide: { selectTab(.live) })
-            }
-            if !model.loaded {
-                SkeletonShelf(title: "Continue watching", wide: true)
-            } else {
-                if !model.continueWatching.isEmpty {
-                    ShelfView(shelf: Shelf(id: "continue_watching", title: "Continue watching",
-                                           items: model.continueWatching, resume: true),
+            if model.loaded {
+                // Owner, 2026-12-01: the next episodes, then Start a series, so the
+                // row is never empty while the library has series.
+                let series = model.unfinishedSeries
+                let starts = model.startSeries
+                if !series.isEmpty || !starts.isEmpty {
+                    CardRow(title: "Unfinished series") {
+                        ForEach(series) { item in UnfinishedCard(item: item, client: client) }
+                        ForEach(starts) { item in StartSeriesCard(item: item, client: client) }
+                    }
+                }
+                let channels = model.yourChannels
+                if !channels.isEmpty {
+                    CardRow(title: "Your channels") {
+                        ForEach(channels) { live in
+                            ContinueTile(card: .live(live), client: client, action: { play(live.channel) }) {
+                                liveMenu(live)
+                            }
+                        }
+                    }
+                }
+                if !model.favoriteTitles.isEmpty {
+                    ShelfView(shelf: Shelf(id: "favorites", title: "Favorites", items: model.favoriteTitles),
                               client: client)
                 }
-                if !model.upNext.isEmpty {
-                    UpNextRow(title: model.rowTitle("up_next") ?? "Up next", items: model.upNext, client: client)
+                if !model.topRatedUnseen.isEmpty {
+                    ShelfView(shelf: Shelf(id: "top_rated", title: "Top rated you haven't seen",
+                                           items: model.topRatedUnseen,
+                                           more: .grid(TitleQuery(kind: .movie, sort: "rating", unwatched: true))),
+                              client: client)
                 }
-                ForEach(model.becauseRows, id: \.id) { row in
-                    ShelfView(shelf: Shelf(id: row.id, title: row.title, items: row.items), client: client)
-                }
-                // A source's shelves mix what the server holds with streams: each card says which.
-                ForEach(model.shelfRows, id: \.id) { row in
-                    ShelfView(shelf: Shelf(id: row.id, title: row.title, items: row.items), client: client,
-                              badges: true)
-                }
-                // Titles yet to come out: each poster has its date where YOURS or STREAM would be.
-                if let soon = model.comingSoon {
-                    ShelfView(shelf: Shelf(id: soon.id, title: soon.title, items: soon.items), client: client,
-                              badges: true)
-                }
-                if let pick = model.todaysPick {
-                    TodaysPickPanel(row: pick, client: client)
-                }
-                if !model.recentlyAdded.isEmpty {
-                    ShelfView(shelf: Shelf(id: "recently_added",
-                                           title: model.rowTitle("recently_added") ?? "Recently added",
-                                           items: model.recentlyAdded,
+                if !model.newFilms.isEmpty {
+                    ShelfView(shelf: Shelf(id: "new_films", title: "New films", items: model.newFilms,
                                            more: .grid(TitleQuery(kind: .movie, sort: "added"))),
+                              client: client)
+                }
+                if !model.newEpisodes.isEmpty {
+                    ShelfView(shelf: Shelf(id: "new_episodes", title: "New episodes", items: model.newEpisodes,
+                                           more: .grid(TitleQuery(kind: .series, sort: "added"))),
                               client: client)
                 }
             }
@@ -267,416 +262,38 @@ private struct HomePage: View {
         }
     }
 
-    /// Plays a channel live; channel up and down go along the On now row
-    /// when it's one of its cards.
+    // MARK: Actions
+
+    private func open(_ card: HomeModel.ContinueCard) {
+        switch card {
+        case .resume(let item), .next(let item): ItemPlayer.shared.play(Self.playItem(item), client: client)
+        case .live(let live): play(live.channel)
+        }
+    }
+
+    static func playItem(_ item: LibraryItem) -> PlayItem {
+        if item.kind == "episode" {
+            return PlayItem(ref: item.ref, kind: item.kind, title: item.seriesTitle ?? item.title,
+                            subtitle: Format.episode(season: item.season, number: item.number, title: item.title),
+                            startMs: item.positionMs ?? 0, runtimeMs: item.durationMs, episodeTitle: item.title)
+        }
+        return PlayItem(ref: item.ref, kind: item.kind, title: item.title, subtitle: nil,
+                        startMs: item.positionMs ?? 0, runtimeMs: item.durationMs,
+                        year: item.year, genre: item.genres?.first)
+    }
+
+    /// Plays a channel live; channel up and down go along Home's live cards.
     private func play(_ channel: Channel) {
-        let lineup = model.cards.map { $0.channel.airing($0.now) }
+        let lineup = model.lineup.map { $0.channel.airing($0.now) }
         let tuned = channel.airing(model.airingNow(channel.ref))
         LivePlayer.shared.play(tuned, client: client,
                                lineup: lineup.contains { $0.ref == channel.ref } ? lineup : [tuned])
     }
-}
 
-// MARK: - Hero carousel
-
-/// Home's hero slides, one at a time, with page dots under them. Every 7
-/// seconds the next one comes in; iPhone swipes between them, and on Apple
-/// TV left of the first button or right of the last one pages. It holds
-/// still while the hero is touched or has focus, while a player is up, and
-/// with Reduce Motion or VoiceOver on. A single slide has no dots.
-private struct HeroCarousel<Slide: View>: View {
-    let slides: [HomeModel.Hero]
-    let height: CGFloat
-    let wide: Bool
-    let side: CGFloat
-    let playerUp: Bool
-    let liveUp: Bool
-    @ViewBuilder let slide: (HomeModel.Hero) -> Slide
-
-    @State private var selection: String?
-    /// The last slide change, touch or focus change: the next slide comes
-    /// 7 seconds after it.
-    @State private var lastActivity = Date()
-    @State private var heroFocused = false
-    /// When focus last moved among the hero's buttons: a press that moved
-    /// it doesn't also page.
-    @State private var focusMoved = Date.distantPast
-    /// A finger is on the hero (TouchDown); cleared when the touch ends or
-    /// is cancelled, so it can't stick.
-    @State private var touching = false
-    /// The slide changed under focus: the new one takes it.
-    @State private var claimFocus = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    static var interval: Double { 7 }
-
-    private var current: String {
-        if let selection, slides.contains(where: { $0.id == selection }) { return selection }
-        return slides.first?.id ?? ""
-    }
-
-    private var index: Int { slides.firstIndex { $0.id == current } ?? 0 }
-
-    private var paused: Bool { playerUp || reduceMotion || heroFocused || touching || UITestMode.stillHero }
-
-    /// What restarts the auto-advance: the slides, and every reason to hold still.
-    private struct Advance: Hashable {
-        let ids: [String]
-        let paused: Bool
-    }
-
-    var body: some View {
-        if slides.count < 2 {
-            if let only = slides.first { slide(only) }
-        } else {
-            pages
-                .overlay(alignment: wide ? .bottomTrailing : .bottom) { dots }
-                .task(id: Advance(ids: slides.map(\.id), paused: paused)) {
-                    await advance(paused: paused)
-                }
-                // Back from a channel: its slide, which leads, shows.
-                .onChange(of: liveUp) { _, up in
-                    if !up { selection = slides.first?.id }
-                }
-        }
-    }
-
+    /// The Guide's long-press menu for a live card: Watch, Record what's on
+    /// (or its recording's state), the favorite, and the channel in the Guide.
     @ViewBuilder
-    private var pages: some View {
-        #if os(tvOS)
-        ZStack {
-            ForEach(slides.filter { $0.id == current }) { s in
-                slide(s)
-                    .id(s.id)
-                    .transition(.opacity)
-            }
-        }
-        .frame(height: height)
-        .animation(.easeInOut(duration: 0.8), value: current)
-        .environment(\.heroCarousel, HeroCarouselLink(
-            focused: { now in
-                heroFocused = now != nil
-                if now == nil { claimFocus = false }
-                focusMoved = Date()
-                lastActivity = Date()
-            },
-            page: { step in
-                guard Date().timeIntervalSince(focusMoved) > 0.25 else { return }
-                claimFocus = true
-                go(step, announce: true)
-            },
-            claimFocus: claimFocus))
-        #else
-        TabView(selection: Binding(get: { current }, set: { id in
-            selection = id
-            lastActivity = Date()
-        })) {
-            ForEach(slides) { s in
-                slide(s)
-                    .ignoresSafeArea()
-                    .tag(s.id)
-            }
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .frame(height: height)
-        // A finger on the hero holds it still; the next slide comes 7
-        // seconds after it lifts.
-        .gesture(TouchDown { touching = $0 })
-        #endif
-    }
-
-    private var dots: some View {
-        HStack(spacing: wide ? 10 : 6) {
-            ForEach(slides) { s in
-                Capsule()
-                    .fill(Color.cream.opacity(s.id == current ? 0.95 : 0.4))
-                    .frame(width: s.id == current ? dot * 2.5 : dot, height: dot)
-            }
-        }
-        .animation(.easeInOut(duration: 0.3), value: current)
-        .padding(.horizontal, wide ? LibraryMetrics.gutter + side : 0)
-        .padding(.bottom, dotsBottom)
-        .accessibilityElement()
-        .accessibilityLabel("Featured")
-        .accessibilityValue("\(slides[index].spoken), \(index + 1) of \(slides.count)")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: go(1, announce: false)
-            case .decrement: go(-1, announce: false)
-            @unknown default: break
-            }
-        }
-    }
-
-    private var dot: CGFloat {
-        #if os(tvOS)
-        return 10
-        #else
-        return 6
-        #endif
-    }
-
-    /// Under the hero's buttons, inside its bottom padding.
-    private var dotsBottom: CGFloat {
-        #if os(tvOS)
-        return 26
-        #else
-        return wide ? 16 : 8
-        #endif
-    }
-
-    /// The next (1) or previous (-1) slide, round the end.
-    private func go(_ step: Int, announce: Bool) {
-        guard !slides.isEmpty else { return }
-        let next = slides[(index + step + slides.count) % slides.count]
-        selection = next.id
-        lastActivity = Date()
-        if announce && UIAccessibility.isVoiceOverRunning {
-            AccessibilityNotification.Announcement(next.spoken).post()
-        }
-    }
-
-    private func advance(paused: Bool) async {
-        lastActivity = Date()
-        guard !paused else { return }
-        while !Task.isCancelled {
-            let wait = Self.interval - Date().timeIntervalSince(lastActivity)
-            if wait > 0 {
-                try? await Task.sleep(for: .seconds(wait))
-                continue
-            }
-            // VoiceOver reads the slide where it is: nothing moves under it.
-            if UIAccessibility.isVoiceOverRunning {
-                lastActivity = Date()
-                continue
-            }
-            withAnimation(.easeInOut(duration: 0.8)) { go(1, announce: false) }
-        }
-    }
-}
-
-// MARK: - Live hero
-
-/// The hero's live slide, a channel while something is on it: LIVE
-/// NOW and the channel, the program large, its times and how far through,
-/// Watch live and Guide. The program's backdrop fills it when the server
-/// has one; under it (what shows without one, while it comes, or if it
-/// fails) the channel's logo stands in: its colours blurred over the
-/// channel's tint, and the logo itself large, above the text on a phone and
-/// on the right when wide.
-struct LiveHeroView: View {
-    let channel: Channel
-    let programme: Programme
-    let client: ReeltineeClient
-    let height: CGFloat
-    let wide: Bool
-    var side: CGFloat = 0
-    let watch: () -> Void
-    let guide: () -> Void
-    @FocusState private var focus: HeroFocus?
-    @Environment(\.heroCarousel) private var carousel
-
-    var body: some View {
-        // The backdrop is a background so its filled logo never widens the
-        // hero past the screen.
-        ZStack(alignment: .bottomLeading) {
-            HeroShade(wide: wide)
-            info
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: height)
-        .background { backdrop }
-        .clipped()
-        // Play/Pause watches the channel, as Watch live does.
-        .playPausePlays(watch)
-    }
-
-    private var backdrop: some View {
-        ZStack {
-            Color.ink
-            LinearGradient(colors: [Color.tint(for: channel.title), Color.ink],
-                           startPoint: .topTrailing, endPoint: .bottomLeading)
-            LogoImage(path: channel.image, client: client, fill: true)
-                .blur(radius: 60)
-                .scaleEffect(1.3)
-                .opacity(0.4)
-            GeometryReader { geo in
-                let w = geo.size.width * (wide ? 0.26 : 0.46)
-                let h = geo.size.height * (wide ? 0.36 : 0.2)
-                LogoImage(path: channel.image, client: client)
-                    .frame(width: w, height: h)
-                    .shadow(color: .black.opacity(0.5), radius: 24, y: 10)
-                    .position(x: wide ? geo.size.width - (LibraryMetrics.gutter + 20 + side) - w / 2 : geo.size.width / 2,
-                              y: geo.size.height * (wide ? 0.42 : 0.33))
-            }
-            if let art = programme.backdrop {
-                ArtworkImage(path: art, client: client, maxPixels: 1920, placeholder: .clear)
-            }
-        }
-        .clipped()
-        .accessibilityHidden(true)
-    }
-
-    private var info: some View {
-        VStack(alignment: .leading, spacing: wide ? 14 : 10) {
-            HStack(spacing: wide ? 10 : 8) {
-                Circle()
-                    .fill(Color.reeltineeLive)
-                    .frame(width: wide ? 10 : 8, height: wide ? 10 : 8)
-                Text("Live now · \(LiveFormat.name(channel))")
-                    .textCase(.uppercase)
-                    .font(.brand(.caption, .bold))
-                    .tracking(1)
-                    .lineLimit(1)
-                    .foregroundStyle(Color.reeltineeLive)
-            }
-            .accessibilityElement(children: .combine)
-            Text(programme.title)
-                .font(.display(size: titleSize * 1.1, .bold, relativeTo: .largeTitle))
-                .lineLimit(wide ? 2 : 3)
-                .minimumScaleFactor(0.75)
-                .foregroundStyle(Color.cream)
-                .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
-                .accessibilityAddTraits(.isHeader)
-            Text(line)
-                .font(.brand(.subheadline))
-                .foregroundStyle(Color.creamMuted)
-                .lineLimit(1)
-            #if os(tvOS)
-            if let text = programme.description, !text.isEmpty {
-                Text(text)
-                    .font(.brand(.callout))
-                    .foregroundStyle(Color.creamMuted)
-                    .lineLimit(2)
-            }
-            #endif
-            LiveProgress(programme: programme, height: HomeMetrics.bar)
-                .frame(maxWidth: wide ? 420 : CGFloat.infinity)
-            buttons
-                .padding(.top, wide ? 8 : 4)
-        }
-        .frame(maxWidth: maxInfoWidth, alignment: .leading)
-        .padding(.horizontal, LibraryMetrics.gutter + side)
-        .padding(.bottom, bottomPad)
-        .reportsHeroNeeds("live-" + channel.ref)
-        .heroDefaultFocus($focus)
-        .heroCarouselHooks(carousel, focus: $focus, current: focus, last: .secondary)
-        #if os(tvOS)
-        .focusSection()
-        #endif
-    }
-
-    /// "Its subtitle · 7:15 – 10:30 PM".
-    private var line: String {
-        [programme.subtitle, LiveFormat.times(programme)]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private var titleSize: CGFloat {
-        #if os(tvOS)
-        return programme.title.count > 24 ? 60 : LibraryMetrics.heroTitle
-        #else
-        return LibraryMetrics.heroTitle
-        #endif
-    }
-
-    private var maxInfoWidth: CGFloat {
-        #if os(tvOS)
-        return 980
-        #else
-        return wide ? 560 : .infinity
-        #endif
-    }
-
-    private var bottomPad: CGFloat {
-        #if os(tvOS)
-        return 60
-        #else
-        return wide ? 36 : 22
-        #endif
-    }
-
-    private var buttons: some View {
-        HeroButtonRow(wide: wide) {
-            Button(action: watch) {
-                Label("Watch live", systemImage: "play.fill")
-            }
-            .buttonStyle(PillButtonStyle(kind: .primary, fill: !wide))
-            .heroPrimary($focus)
-            Button(action: guide) {
-                Text("Guide")
-            }
-            .buttonStyle(PillButtonStyle(kind: .glass, fill: !wide))
-            .heroPrimary($focus, .secondary)
-        }
-    }
-}
-
-// MARK: - On now
-
-/// The favorite (or recent) channels' cards, with "Guide ›".
-private struct OnNowRow: View {
-    @ObservedObject var model: HomeModel
-    let cards: [HomeModel.OnNowCard]
-    let client: ReeltineeClient
-    let play: (Channel) -> Void
-    let guide: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("On now")
-                    .font(LibraryMetrics.shelfTitle)
-                    .foregroundStyle(Color.cream)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                #if os(iOS)
-                Button(action: guide) {
-                    HStack(spacing: 3) {
-                        Text("Guide")
-                        Image(systemName: "chevron.right").font(.brand(.caption, .bold))
-                    }
-                    .font(.brand(.subheadline, .semibold))
-                    .foregroundStyle(Color.creamMuted)
-                    // A 44 pt target; the row's title keeps its place.
-                    .frame(minHeight: LibraryMetrics.minTarget)
-                    .padding(.leading, 8)
-                    .contentShape(Rectangle())
-                    // The row keeps the height it had with the old 32 pt link.
-                    .padding(.vertical, -6)
-                }
-                .buttonStyle(PressableCardStyle())
-                .accessibilityLabel("Guide")
-                #endif
-            }
-            .padding(.horizontal, LibraryMetrics.gutter)
-            ScrollView(.horizontal, showsIndicators: false) {
-                ShelfStack {
-                    ForEach(cards) { card in
-                        ChannelNowCard(card: card, client: client, play: { play(card.channel) }) { menu(card) }
-                    }
-                    #if os(tvOS)
-                    guideCard
-                    #endif
-                }
-                .padding(.horizontal, LibraryMetrics.gutter)
-                #if os(tvOS)
-                .padding(.vertical, 30)
-                #else
-                .padding(.vertical, 8)
-                #endif
-            }
-            .scrollClipDisabled()
-        }
-        #if os(tvOS)
-        .focusSection()
-        #endif
-    }
-
-    /// The Guide's long-press menu for the channel: Record what's on (or
-    /// its recording's state), the favorite, and the channel in the Guide.
-    @ViewBuilder
-    private func menu(_ card: HomeModel.OnNowCard) -> some View {
+    private func liveMenu(_ card: HomeModel.LiveCard) -> some View {
         Button("Watch Live", systemImage: "play.fill") { play(card.channel) }
         if model.mayRecord(card) {
             Button("Record", systemImage: "record.circle") { Task { await model.record(card) } }
@@ -686,153 +303,25 @@ private struct OnNowRow: View {
                     Task { await model.record(card, series: "new") }
                 }
             }
-        } else if let rec = card.now?.recording {
+        } else if let rec = card.now.recording {
             // Cancelling is the Guide's, where the choices are.
-            Button(rec.label, systemImage: "record.circle") { guide() }
+            Button(rec.label, systemImage: "record.circle") { selectTab(.live) }
         }
         let on = model.favorites.contains(card.channel.ref)
         Button(on ? "Remove from Favorites" : "Add to Favorites", systemImage: on ? "star.slash" : "star") {
             Task { await model.toggleFavorite(card.channel.ref) }
         }
-        Button("Open Guide", systemImage: "list.bullet.rectangle") { guide() }
-    }
-
-    #if os(tvOS)
-    /// Apple TV: the guide is the row's last card.
-    private var guideCard: some View {
-        Button(action: guide) {
-            VStack(spacing: 12) {
-                Image(systemName: "chevron.right.circle").font(.system(size: 44, weight: .regular))
-                Text("Guide").font(.brand(.headline))
-            }
-            .foregroundStyle(.white.opacity(0.85))
-            .frame(width: LibraryMetrics.poster, height: HomeMetrics.card * 9 / 16)
-            .background(Color.cream.opacity(0.08))
-        }
-        .libraryCard()
-    }
-    #endif
-}
-
-/// A 16:9 card for a channel: its logo on its tint, its number and name,
-/// how far through what's on, and the program's title under it. Plays live.
-/// When what's on has art (its backdrop, else its image) that fills the
-/// card over the logo, with the logo small in the top corner.
-private struct ChannelNowCard<MenuItems: View>: View {
-    let card: HomeModel.OnNowCard
-    let client: ReeltineeClient
-    let play: () -> Void
-    /// The long-press menu, as the Guide's.
-    @ViewBuilder let menu: () -> MenuItems
-
-    private var width: CGFloat { HomeMetrics.card }
-    private var height: CGFloat { HomeMetrics.card * 9 / 16 }
-    /// What's on's own art, wide first; nil leaves the logo card.
-    private var art: String? { card.now?.backdrop ?? card.now?.image }
-    /// That art loaded: the corner logo and the shade come with it, so a
-    /// failed or slow image leaves the plain logo card.
-    @State private var artShown = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: spacing) {
-            Button(action: play) {
-                ZStack {
-                    Color.tint(for: card.channel.title)
-                    LinearGradient(colors: [.white.opacity(0.1), .black.opacity(0.4)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    LogoImage(path: card.channel.image, client: client)
-                        .frame(width: width * 0.5, height: height * 0.5)
-                    if let art {
-                        ArtworkImage(path: art, client: client, maxPixels: 800, placeholder: .clear,
-                                     shown: { artShown = $0 })
-                            .frame(width: width, height: height)
-                        if artShown {
-                            LinearGradient(colors: [.black.opacity(0.3), .clear, .black.opacity(0.5)],
-                                           startPoint: .top, endPoint: .bottom)
-                        }
-                    }
-                }
-                .frame(width: width, height: height)
-                .overlay(alignment: .topTrailing) {
-                    if art != nil, artShown {
-                        LogoImage(path: card.channel.image, client: client)
-                            .frame(width: height * 0.22, height: height * 0.22)
-                            .shadow(color: .black.opacity(0.5), radius: 4, y: 1)
-                            .padding(HomeMetrics.badgeInset)
-                    }
-                }
-                .overlay(alignment: .topLeading) {
-                    // Clear of the corner logo when there is one.
-                    badge.padding(.trailing, art != nil && artShown ? height * 0.22 + HomeMetrics.badgeInset : 0)
-                }
-                .overlay(alignment: .bottom) {
-                    if let now = card.now {
-                        LiveProgress(programme: now, height: HomeMetrics.bar)
-                            .padding(HomeMetrics.badgeInset)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: LibraryMetrics.corner, style: .continuous))
-                #if os(iOS)
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-                #endif
-            }
-            .libraryCard()
-            .contextMenu(menuItems: menu)
-            // What's on is the content; the hint only says what a tap does.
-            .accessibilityLabel(card.now.map { "\($0.title), \(LiveFormat.name(card.channel)), live" }
-                                ?? "\(LiveFormat.name(card.channel)), live")
-            .accessibilityHint("Plays the channel. Touch and hold for more.")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(card.now?.title ?? card.channel.title)
-                    .font(titleFont)
-                    .foregroundStyle(Color.cream)
-                    .lineLimit(1)
-                if card.now == nil {
-                    Text("No guide information").font(.brand(.caption)).foregroundStyle(Color.creamMuted).lineLimit(1)
-                }
-            }
-            .accessibilityHidden(true)
-        }
-        .frame(width: width, alignment: .leading)
-    }
-
-    private var badge: some View {
-        Text(LiveFormat.name(card.channel))
-            .font(.ui(size: HomeMetrics.badgeFont, .bold, relativeTo: .caption))
-            .foregroundStyle(Color.cream)
-            .lineLimit(1)
-            .padding(.horizontal, HomeMetrics.badgeFont * 0.65)
-            .padding(.vertical, HomeMetrics.badgeFont * 0.3)
-            .background(Color.plate, in: RoundedRectangle(cornerRadius: HomeMetrics.badgeFont * 0.55, style: .continuous))
-            .padding(HomeMetrics.badgeInset)
-    }
-
-    private var spacing: CGFloat {
-        #if os(tvOS)
-        return 12
-        #else
-        return 6
-        #endif
-    }
-
-    private var titleFont: Font {
-        #if os(tvOS)
-        return .ui(.callout, .bold)
-        #else
-        return .ui(.subheadline, .bold)
-        #endif
+        Button("Open Guide", systemImage: "list.bullet.rectangle") { selectTab(.live) }
     }
 }
 
-// MARK: - Up next
+// MARK: - Rows and cards
 
-/// The next episode of each series being watched: wide cards with the
-/// series' title, then "S2 · Its title". A card plays the episode.
-private struct UpNextRow: View {
+/// A titled row of cards that scrolls sideways. On Apple TV a focus
+/// section, so Up and Down move between rows and never sideways.
+private struct CardRow<Content: View>: View {
     let title: String
-    let items: [LibraryItem]
-    let client: ReeltineeClient
-    @ObservedObject private var player = ItemPlayer.shared
+    @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -842,17 +331,9 @@ private struct UpNextRow: View {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, LibraryMetrics.gutter)
             ScrollView(.horizontal, showsIndicators: false) {
-                ShelfStack {
-                    ForEach(items) { item in
-                        UpNextCard(item: item, client: client) { play(item) }
-                    }
-                }
-                .padding(.horizontal, LibraryMetrics.gutter)
-                #if os(tvOS)
-                .padding(.vertical, 30)
-                #else
-                .padding(.vertical, 8)
-                #endif
+                ShelfStack { content }
+                    .padding(.horizontal, LibraryMetrics.shelfPadH)
+                    .padding(.vertical, LibraryMetrics.shelfPadV)
             }
             .scrollClipDisabled()
         }
@@ -860,55 +341,204 @@ private struct UpNextRow: View {
         .focusSection()
         #endif
     }
+}
 
-    private func play(_ item: LibraryItem) {
-        player.play(PlayItem(ref: item.ref, kind: item.kind, title: item.seriesTitle ?? item.title,
-                             subtitle: Format.episode(season: item.season, number: item.number, title: item.title),
-                             startMs: item.positionMs ?? 0, runtimeMs: item.durationMs),
-                    client: client)
+/// What a Continue Watching card is, in words: its label, title and line.
+private enum CardText {
+    static func label(_ card: HomeModel.ContinueCard) -> String {
+        switch card {
+        case .resume: return "Resume"
+        case .next: return "Next episode"
+        case .live: return "Live"
+        }
+    }
+
+    static func title(_ card: HomeModel.ContinueCard) -> String {
+        switch card {
+        case .resume(let item): return item.kind == "episode" ? (item.seriesTitle ?? item.title) : item.title
+        case .next(let item): return item.seriesTitle ?? item.title
+        case .live(let live): return live.now.title
+        }
+    }
+
+    /// "S1 · E2 · Its title · 14m left", "Ends 5:00 PM · next The Film".
+    static func line(_ card: HomeModel.ContinueCard) -> String {
+        switch card {
+        case .resume(let item), .next(let item):
+            var parts: [String] = []
+            if item.kind == "episode" {
+                if let s = Format.number(item.season) { parts.append("S\(s)") }
+                if let n = Format.number(item.number) { parts.append("E\(n)") }
+                if item.seriesTitle != nil { parts.append(item.title) }
+            }
+            if let p = item.positionMs, let d = item.durationMs, d > p, p > 0 {
+                parts.append("\(Format.runtime((d - p) / 1000)) left")
+            }
+            return parts.joined(separator: " · ")
+        case .live(let live):
+            var parts = ["Ends \(live.now.stop.formatted(date: .omitted, time: .shortened))"]
+            if let next = live.next { parts.append("next \(next.title)") }
+            return parts.joined(separator: " · ")
+        }
     }
 }
 
-/// An episode up next: its still (or the series' art) 16:9, the series'
-/// title under it, then "S2 · Its title".
-private struct UpNextCard: View {
+/// One card type for everything in Continue Watching (and Your channels):
+/// 16:9 art with a RESUME, NEXT EPISODE or LIVE label, a bar for how far
+/// you are (or, live, how far through the program), and the title and a
+/// line under it. A live card names the channel and ticks with the clock.
+private struct ContinueTile<MenuItems: View>: View {
+    let card: HomeModel.ContinueCard
+    let client: ReeltineeClient
+    let action: () -> Void
+    /// Apple TV: the focus Home follows for its backdrop.
+    var focus: FocusState<String?>.Binding? = nil
+    /// A live card's long-press menu, as the Guide's.
+    @ViewBuilder let menu: () -> MenuItems
+
+    private var width: CGFloat { LibraryMetrics.wide }
+    private var height: CGFloat { LibraryMetrics.wide * 9 / 16 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LibraryMetrics.titleGap) {
+            Group {
+                if case .live = card {
+                    focusedButton.contextMenu(menuItems: menu)
+                } else if case .resume(let item) = card {
+                    focusedButton.homeItemMenu(item, play: action)
+                } else if case .next(let item) = card {
+                    focusedButton.homeItemMenu(item, play: action)
+                }
+            }
+            .accessibilityLabel(spoken)
+            .accessibilityHint(CardText.line(card))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(CardText.title(card))
+                    .font(.brand(.subheadline, .semibold))
+                    .foregroundStyle(Color.cream)
+                    .lineLimit(1)
+                let line = CardText.line(card)
+                if !line.isEmpty {
+                    Text(line).font(.brand(.caption)).foregroundStyle(Color.creamMuted).lineLimit(1)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .frame(width: width, alignment: .leading)
+    }
+
+    /// What VoiceOver reads: a live card leads with what's on, as the
+    /// Guide's cells do; the others with what pressing does.
+    private var spoken: String {
+        switch card {
+        case .resume: return "Resume \(CardText.title(card))"
+        case .next: return "Next episode, \(CardText.title(card))"
+        case .live(let live): return "\(live.now.title), \(LiveFormat.name(live.channel)), live"
+        }
+    }
+
+    @ViewBuilder
+    private var focusedButton: some View {
+        #if os(tvOS)
+        if let focus { button.focused(focus, equals: card.id) } else { button }
+        #else
+        button
+        #endif
+    }
+
+    private var button: some View {
+        Button(action: action) {
+            art
+                .frame(width: width, height: height)
+                .overlay(alignment: .topLeading) { badge }
+                .overlay(alignment: .bottom) { bar }
+                .clipShape(RoundedRectangle(cornerRadius: LibraryMetrics.corner, style: .continuous))
+                #if os(iOS)
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                #endif
+        }
+        .libraryCard()
+    }
+
+    @ViewBuilder
+    private var art: some View {
+        switch card {
+        case .resume(let item), .next(let item):
+            ArtworkImage(path: item.image, client: client, title: CardText.title(card), maxPixels: 800)
+        case .live(let live):
+            ZStack {
+                Color.tint(for: live.channel.title)
+                LogoImage(path: live.channel.image, client: client)
+                    .frame(width: width * 0.45, height: height * 0.45)
+                if let art = live.now.backdrop ?? live.now.image {
+                    ArtworkImage(path: art, client: client, maxPixels: 800, placeholder: .clear)
+                }
+                LinearGradient(colors: [.black.opacity(0.25), .clear, .black.opacity(0.55)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+    }
+
+    private var badge: some View {
+        let live: Bool = { if case .live = card { return true } else { return false } }()
+        var text = CardText.label(card)
+        if case .live(let l) = card { text += " · " + LiveFormat.name(l.channel) }
+        return Text(text.uppercased())
+            .font(.ui(size: HomeMetrics.badgeFont, .bold, relativeTo: .caption))
+            .tracking(0.6)
+            .foregroundStyle(live ? Color.liveText : Color.cream)
+            .lineLimit(1)
+            .padding(.horizontal, HomeMetrics.badgeFont * 0.65)
+            .padding(.vertical, HomeMetrics.badgeFont * 0.3)
+            .background(live ? Color.reeltineeLive : Color.plate,
+                        in: RoundedRectangle(cornerRadius: HomeMetrics.badgeFont * 0.55, style: .continuous))
+            .padding(HomeMetrics.badgeInset)
+    }
+
+    @ViewBuilder
+    private var bar: some View {
+        switch card {
+        case .resume(let item), .next(let item):
+            if let f = item.watched { WatchedBar(fraction: f) }
+        case .live(let live):
+            LiveProgress(programme: live.now, height: HomeMetrics.bar)
+                .padding(HomeMetrics.badgeInset)
+        }
+    }
+}
+
+/// An unfinished series: the series' art 16:9, its title, and the episode
+/// up next. It opens the series' page, as the web's card does.
+private struct UnfinishedCard: View {
     let item: LibraryItem
     let client: ReeltineeClient
-    let play: () -> Void
 
     private var series: String { item.seriesTitle ?? item.title }
 
-    /// "S2 · Its title", or the title alone when the season isn't known.
-    private var line: String {
-        [Format.number(item.season).map { "S\($0)" }, item.seriesTitle != nil ? item.title : nil]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    private var target: LibraryItem {
+        LibraryItem(ref: item.series ?? item.ref, kind: "series", title: series)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button(action: play) {
+        VStack(alignment: .leading, spacing: LibraryMetrics.titleGap) {
+            NavigationLink(value: LibraryRoute.item(target)) {
                 ArtworkImage(path: item.image, client: client, title: series, maxPixels: 800)
                     .frame(width: LibraryMetrics.wide, height: LibraryMetrics.wide * 9 / 16)
-                    .overlay(alignment: .bottom) {
-                        if let f = item.watched { WatchedBar(fraction: f) }
-                    }
                     .clipShape(RoundedRectangle(cornerRadius: LibraryMetrics.corner, style: .continuous))
                     #if os(iOS)
                     .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                     #endif
             }
             .libraryCard()
-            .homeItemMenu(item, play: play)
-            .accessibilityLabel("Play \(series)")
-            .accessibilityHint(line)
+            .accessibilityLabel(series)
+            .accessibilityHint("Next: " + CardText.line(.next(item)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(series)
                     .font(.brand(.subheadline, .semibold))
                     .foregroundStyle(Color.cream)
                     .lineLimit(1)
-                if !line.isEmpty {
-                    Text(line).font(.brand(.caption)).foregroundStyle(Color.creamMuted).lineLimit(1)
-                }
+                Text("Next: " + CardText.line(.next(item)))
+                    .font(.brand(.caption)).foregroundStyle(Color.creamMuted).lineLimit(1)
             }
             .accessibilityHidden(true)
         }
@@ -916,94 +546,128 @@ private struct UpNextCard: View {
     }
 }
 
-// MARK: - Today's pick
-
-/// The day's themed pick, set apart from the rows around it: a tinted
-/// rounded panel, a small "Today's pick · Changes daily" over the theme's
-/// title, and its posters.
-private struct TodaysPickPanel: View {
-    let row: LibraryHome.Row
+/// Start a series: an unwatched series' art 16:9, its title, and
+/// "Start S1 E1 · ★ 8.5". It opens the series' page.
+private struct StartSeriesCard: View {
+    let item: LibraryItem
     let client: ReeltineeClient
-    @Environment(\.homePageSide) private var pageSide
 
-    // A band the width of the screen, not a card: its title and posters
-    // keep the page's gutter, lined up with the rows above and below, and
-    // the posters scroll off the screen's edge as theirs do.
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            VStack(alignment: .leading, spacing: labelGap) {
-                Text("Today's pick · Changes daily")
-                    .textCase(.uppercase)
-                    .font(.brand(.caption, .bold))
-                    .tracking(1)
-                    .foregroundStyle(Color.reeltineeEyebrow)
-                Text(row.title)
-                    .font(LibraryMetrics.shelfTitle)
+        let line = HomeRows.startLine(item)
+        VStack(alignment: .leading, spacing: LibraryMetrics.titleGap) {
+            NavigationLink(value: LibraryRoute.item(item)) {
+                ArtworkImage(path: item.image, client: client, title: item.title, maxPixels: 800)
+                    .frame(width: LibraryMetrics.wide, height: LibraryMetrics.wide * 9 / 16)
+                    .clipShape(RoundedRectangle(cornerRadius: LibraryMetrics.corner, style: .continuous))
+                    #if os(iOS)
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                    #endif
+            }
+            .libraryCard()
+            .accessibilityLabel(item.title)
+            .accessibilityHint(line)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.brand(.subheadline, .semibold))
                     .foregroundStyle(Color.cream)
-                    .accessibilityAddTraits(.isHeader)
+                    .lineLimit(1)
+                Text(line)
+                    .font(.brand(.caption)).foregroundStyle(Color.creamMuted).lineLimit(1)
             }
-            .accessibilityElement(children: .combine)
-            .padding(.horizontal, LibraryMetrics.gutter)
-            ScrollView(.horizontal, showsIndicators: false) {
-                ShelfStack {
-                    // Yours and streamed titles mix here, so marked as on the shelves.
-                    ForEach(row.items) { item in
-                        PosterCard(item: item, client: client, badge: true)
-                            .frame(width: LibraryMetrics.poster)
-                    }
-                }
-                .padding(.horizontal, LibraryMetrics.gutter)
-                #if os(tvOS)
-                .padding(.vertical, 30)
-                #else
-                .padding(.vertical, 8)
-                #endif
-            }
-            .scrollClipDisabled()
+            .accessibilityHidden(true)
         }
-        .padding(.vertical, band)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            Rectangle()
-                .fill(LinearGradient(colors: [Color.reeltineeEyebrow.opacity(0.12), Color.reeltineeEyebrow.opacity(0.04)],
-                                     startPoint: .top, endPoint: .bottom))
-                .overlay(alignment: .top) { hairline }
-                .overlay(alignment: .bottom) { hairline }
-                // Out over the page's side padding (the safe area when
-                // wide: Apple TV, a phone on its side), to the screen's edges.
-                .padding(.horizontal, -pageSide)
-        }
-        #if os(tvOS)
-        .focusSection()
-        #endif
-    }
-
-    private var hairline: some View {
-        Rectangle().fill(Color.reeltineeEyebrow.opacity(0.2)).frame(height: 1)
-    }
-
-    /// The band's room above the label and below the posters.
-    private var band: CGFloat {
-        #if os(tvOS)
-        return 32
-        #else
-        return 16
-        #endif
-    }
-
-    private var labelGap: CGFloat {
-        #if os(tvOS)
-        return 8
-        #else
-        return 4
-        #endif
+        .frame(width: LibraryMetrics.wide, alignment: .leading)
     }
 }
 
+#if os(tvOS)
+/// Over the backdrop on Apple TV: the focused card's label, its title
+/// large, its line, and its bar.
+private struct FeaturedInfo: View {
+    let card: HomeModel.ContinueCard?
+    let client: ReeltineeClient
+
+    var body: some View {
+        if let card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(eyebrow(card).uppercased())
+                    .font(BrandType.eyebrow)
+                    .tracking(2)
+                    .foregroundStyle(Color.reeltineeEyebrow)
+                Text(CardText.title(card))
+                    .font(.display(size: 76, .bold, relativeTo: .largeTitle))
+                    .foregroundStyle(Color.cream)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("home.featured.title")
+                let line = CardText.line(card)
+                if !line.isEmpty {
+                    Text(line).font(.ui(.callout)).foregroundStyle(Color.creamMuted).lineLimit(1)
+                }
+                progress(card).frame(width: 520)
+            }
+            .frame(maxWidth: 1100, alignment: .leading)
+            .animation(.easeOut(duration: 0.2), value: card.id)
+        } else {
+            Color.clear
+        }
+    }
+
+    private func eyebrow(_ card: HomeModel.ContinueCard) -> String {
+        if case .live(let l) = card { return "Live · " + LiveFormat.name(l.channel) }
+        return CardText.label(card)
+    }
+
+    @ViewBuilder
+    private func progress(_ card: HomeModel.ContinueCard) -> some View {
+        switch card {
+        case .resume(let item), .next(let item):
+            if let f = item.watched { WatchedBar(fraction: f) }
+        case .live(let live):
+            LiveProgress(programme: live.now, height: HomeMetrics.bar)
+        }
+    }
+}
+
+/// The focused card's wide art the width of the screen, shaded into the
+/// page: a title's backdrop (its series' for an episode), a program's
+/// backdrop, or without one the card's tint. Never a portrait poster.
+private struct FeaturedBackdrop: View {
+    let card: HomeModel.ContinueCard?
+    let client: ReeltineeClient
+    @State private var backdrop: String?
+
+    var body: some View {
+        ZStack {
+            Color.ink
+            if let card {
+                BackdropArt(backdrop: backdrop, poster: nil, title: CardText.title(card), client: client)
+                    .id(card.id)
+                    .transition(.opacity)
+            }
+            HeroShade(wide: true)
+        }
+        .animation(.easeOut(duration: 0.3), value: card?.id)
+        .task(id: card?.id) { await load() }
+    }
+
+    private func load() async {
+        guard let card else { backdrop = nil; return }
+        switch card {
+        case .live(let live):
+            backdrop = live.now.backdrop
+        case .resume(let item), .next(let item):
+            if let cached = HeroArt.cached(item.ref) { backdrop = cached.backdrop; return }
+            backdrop = nil
+            if let art = await HeroArt.load(item, client: client), !Task.isCancelled { backdrop = art.backdrop }
+        }
+    }
+}
+#endif
+
 // MARK: - Pieces
 
-/// Under the hero when a refresh failed after Home had loaded: why, that
-/// what's shown (On now included) is from before, and Try again, so stale
+/// Over the rows when a refresh failed after Home had loaded: why, that
+/// what's shown (the live cards included) is from before, and Try again, so stale
 /// rows never pass for current ones.
 private struct RefreshNotice: View {
     let message: String
@@ -1111,43 +775,3 @@ struct LogoImage: View {
     }
 }
 
-#if os(iOS)
-/// Reports a finger resting on the view without taking the touch, so the
-/// page still scrolls and the carousel still pages under it. A SwiftUI
-/// DragGesture there, even a simultaneous one, kept Home from scrolling
-/// when a drag started on the hero.
-private struct TouchDown: UIGestureRecognizerRepresentable {
-    let changed: (Bool) -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let g = UILongPressGestureRecognizer()
-        g.minimumPressDuration = 0
-        g.allowableMovement = .greatestFiniteMagnitude
-        g.cancelsTouchesInView = false
-        g.delaysTouchesBegan = false
-        g.delegate = context.coordinator
-        return g
-    }
-
-    func handleUIGestureRecognizerAction(_ g: UILongPressGestureRecognizer, context: Context) {
-        switch g.state {
-        case .began: changed(true)
-        case .ended, .cancelled, .failed: changed(false)
-        default: break
-        }
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ g: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-    }
-}
-#endif
-
-extension EnvironmentValues {
-    /// Home's side padding around its rows: the safe area when wide, else 0.
-    /// A full-width band reaches back out over it.
-    @Entry var homePageSide: CGFloat = 0
-}

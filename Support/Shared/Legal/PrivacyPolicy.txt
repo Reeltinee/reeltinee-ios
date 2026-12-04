@@ -1,8 +1,8 @@
 # Reeltinee Privacy Policy
 
-Last updated: 28 November 2026
+Last updated: December 1, 2026
 
-Reeltinee is an app for iPhone, iPad and Apple TV that plays live TV, films and series from a Reeltinee server you choose. Reeltinee includes no content of its own, and its developer does not run a server for you.
+Reeltinee is an app for iPhone, iPad and Apple TV that plays live TV, movies and series from a Reeltinee server you choose. Reeltinee includes no content of its own, and its developer does not run a server for you.
 
 ## What the developer receives
 
@@ -43,4 +43,4 @@ If this policy changes, the new version is posted at the same address with a new
 
 ## Contact
 
-Questions about this policy: use the contact on Reeltinee's support page, linked from the App Store listing. Questions about what a server keeps go to that server's operator.
+Questions about this policy: email support@reeltinee.app. Questions about what a server keeps go to that server's operator.

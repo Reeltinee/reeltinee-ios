@@ -9,6 +9,13 @@ through [AetherEngine](https://github.com/superuser404notfound/AetherEngine)
 on the device's own decoders, broadcast MPEG-2 included, from the raw stream
 Reeltinee's server already serves its in-browser player.
 
+## Installing
+
+[Join the public beta on TestFlight](https://testflight.apple.com/join/jB6ynhxJ). One invitation
+covers iPhone, iPad and Apple TV; install Apple's TestFlight app first. The app
+needs a [Reeltinee server](https://github.com/reeltinee/reeltinee): you or
+someone you know runs it, and you type its address the first time the app opens.
+
 ## What it does
 
 - **Sign in** with a pairing code, as Reeltinee's TV sign-in works: the app shows
@@ -23,8 +30,13 @@ Reeltinee's server already serves its in-browser player.
   and hidden channels left out, and an accent line at now. On Apple TV the
   remote moves through the grid: select plays what's on, play/pause comes
   back to now, up from the first row or Menu goes to the chips, and a long
-  press adds or removes a favorite (and offers Record…). On iPhone a tap
-  plays what's on and a sideways drag moves through time.
+  press adds or removes a favorite (and offers Record…). On iPad a tap
+  plays what's on and a sideways drag moves through time. On iPhone (compact
+  width) Live TV is a now/next list instead, as the web's on a phone: one
+  row a channel (its logo, number and name, what's on with an airtime bar
+  and when it ends, and what's next) under the same chips, refreshed as
+  programs end. A tap watches live; the chevron or a long press opens the
+  channel's day in the grid; a swipe right stars or unstars the channel.
 - **Record**, when `GET /api/v1/dvr` says the user may and the
   channel is recordable: a program to come opens Record, Record Series and
   Record New Episodes (a tap, or select); one on now the same from touch and
@@ -57,7 +69,7 @@ Reeltinee's server already serves its in-browser player.
   (Record and the favorite, as the Guide's; Mark as Played). The hero grows
   with large text sizes; an unreachable server is named with what to check,
   and a failed refresh says what's shown is from before. Increase Contrast
-  and Reduce Transparency firm up the colours and the glass. On Apple TV, Play/Pause on the hero of Home or the Library plays
+  and Reduce Transparency firm up the colors and the glass. On Apple TV, Play/Pause on the hero of Home or the Library plays
   what it features, as its first button does: the channel on now, the
   title (Play or Resume), or a series' episode up next; title pages do the
   same. A "Lamp
@@ -70,14 +82,14 @@ Reeltinee's server already serves its in-browser player.
   (`GET /api/v1/library/landing`). Grids, search, and title pages with
   Resume, seasons and episodes, and More like this (the server's similar
   titles). A title not out yet says "Coming <date>" where Play would be. Films and
-  episodes play with resume, seeking and tracks labelled by language; Skip
+  episodes play with resume, seeking and tracks labeled by language; Skip
   Intro, Recap or Preview from the ticket's media segments, and Next Episode
   at the credits. An item with several versions lists them in the player's
   track menu, streamed copies last under "Streamed copies". A file the device refuses is asked for again converted, at
   most 2 tickets of a kind and 4 in all per item within 3 minutes, with a
   0, 2 and 4 s wait; when the owned copy still fails, the first
   streamed copy plays from where it was (`version_auto`,
-  `streamed_fallback`, its own 3 tickets), labelled "Streamed". A
+  `streamed_fallback`, its own 3 tickets), labeled "Streamed". A
   streamed copy the server chose over converting the owned one
   (`streamed_preferred`) is no fallback; when it fails here, the owned
   copy plays instead (`owned`), and only after that another streamed copy.
@@ -153,7 +165,7 @@ scripts/test.sh          # both apps; or `ios` or `tv`
 
 runs, on the simulators, each app's unit tests (`Tests/ReeltineeTests`: the
 client's tokens, requests and errors, the retry and fallback rules in
-`RetryLedger`, the guide's time maths and cursor, formatting and the
+`RetryLedger`, the guide's time math and cursor, formatting and the
 models) and its XCUITest flows (`Tests/ReeltineeUITests` on iPhone,
 `Tests/ReeltineeTVUITests` with the Siri Remote on Apple TV: pairing, Home,
 the guide, the library, a title page, play refused, Play/Pause on the heroes,
@@ -174,10 +186,19 @@ The App Store builds come from the same code, released by the maintainer:
   TestFlight. Both need the maintainer's team and an App Store Connect API key
   from the environment (`REELTINEE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
   `ASC_KEY_PATH`), never from the repository.
-- `scripts/store-screenshots.sh` takes the store screenshots against an
-  invented catalogue with drawn art (`Shared/StoreFixture.swift`).
+- `scripts/store-screenshots.sh` takes the store screenshots, from a demo
+  server's openly licensed titles when given one, else from an invented
+  catalog with drawn art (`Shared/StoreFixture.swift`).
 - `fastlane/metadata` holds the listing's text; `scripts/check-metadata.py`
   checks its limits and that it names no source or service.
+
+## How it's made
+
+Reeltinee for iPhone and Apple TV is written by AI coding agents (Anthropic's Claude) under its
+maintainer's direction. The maintainer decides what it does and how it looks
+and behaves, and uses it at home every day; the agents write the code and
+review each other's changes, and nothing merges until the tests pass in CI
+(unit tests and UI tests on the iPhone and Apple TV simulators). Bug reports and pull requests are read and answered the same way.
 
 ## Privacy
 
@@ -210,11 +231,11 @@ Reeltinee for iPhone and Apple TV is licensed under the Apache License 2.0
   Google; this repository doesn't redistribute it.
 - Barlow Condensed and DM Sans, SIL Open Font License 1.1.
 
-Settings → Acknowledgements shows every licence the app carries
+Settings → Acknowledgments shows every license the app carries
 (`Support/Shared/Legal`, `Support/Shared/Fonts`). Because the app's source is
 public and the LGPL libraries are separate dynamic frameworks resolved by Swift
 Package Manager, you can rebuild the app against modified versions of them.
-The brand files (`Branding/`, the icons and artwork in the asset catalogues) are
+The brand files (`Branding/`, the icons and artwork in the asset catalogs) are
 the project's own, made with the help of an AI image generator as
 `Branding/README.md` records, and are licensed with the rest of the repository.
 The name "Reeltinee" and its logo identify this project: forks should use their own.

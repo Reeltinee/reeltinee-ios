@@ -1,6 +1,6 @@
 #!/bin/sh
 # The App Store screenshots, on the simulators: each lane runs its UI tests'
-# testStoreScreenshots against the drawn catalogue of Shared/StoreFixture.swift
+# testStoreScreenshots against the drawn catalog of Shared/StoreFixture.swift
 # (every title, poster and logo made up, so nobody else's artwork shows), then
 # turns the captures into the sizes App Store Connect takes, as JPEG (no alpha),
 # under fastlane/screenshots/ for `fastlane metadata` (README.md, "App Store").
@@ -13,6 +13,9 @@
 #         tv: 1920x1080. IPHONE_SIM, IPAD_SIM and TV_SIM name other simulators.
 # Results: $RESULTS/store-<lane>.xcresult (build/results); the JPEGs in
 # fastlane/screenshots/{ios,tvos}/en-US/.
+# With REELTINEE_DEMO_URL and REELTINEE_DEMO_PASSWORD (and REELTINEE_DEMO_USER,
+# default "screenshots") the captures come from that demo server instead.
+# The password goes only to the test runner; the published sets are the JPEGs.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -41,6 +44,19 @@ boot() { # name
         xcrun simctl bootstatus "$1" -b >/dev/null 2>&1 || true
         sleep 60
     fi
+    # iPad: Full Screen Apps, so no window-resize grip and no windowed-mode
+    # app name in the shots (verified with Xcode
+    # 27.2 and an iPad Pro 13-inch). The setting stays on the device; it
+    # takes a reboot, so it is set once and the device restarted.
+    case "$1" in *iPad*)
+        if [ "$(xcrun simctl spawn "$1" defaults read com.apple.springboard SBMedusaMultitaskingEnabled 2>/dev/null)" != 0 ]; then
+            echo "== $1: Full Screen Apps on"
+            xcrun simctl spawn "$1" defaults write com.apple.springboard SBMedusaMultitaskingEnabled -bool NO
+            xcrun simctl shutdown "$1" >/dev/null 2>&1 || true
+            xcrun simctl bootstatus "$1" -b >/dev/null 2>&1 || true
+            sleep 30
+        fi ;;
+    esac
     xcrun simctl status_bar booted override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
         --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 >/dev/null 2>&1 || true
 }
@@ -52,12 +68,24 @@ capture() { # scheme test-id simulator dir lane
     rm -rf "$RESULTS/store-$5.xcresult" "$4"
     mkdir -p "$RESULTS" "$4"
     # TEST_RUNNER_ hands REELTINEE_STORE_SHOTS to the test runner, which
-    # otherwise skips the test.
-    TEST_RUNNER_REELTINEE_STORE_SHOTS=1 xcodebuild test -project Reeltinee.xcodeproj -scheme "$1" \
+    # otherwise skips the test, and the demo server's account when this run
+    # has it (REELTINEE_DEMO_URL and REELTINEE_DEMO_PASSWORD: real, openly
+    # licensed titles instead of the drawn catalog; Tests/UITestsShared).
+    TEST_RUNNER_REELTINEE_STORE_SHOTS=1 \
+    TEST_RUNNER_REELTINEE_DEMO_URL="${REELTINEE_DEMO_URL:-}" \
+    TEST_RUNNER_REELTINEE_DEMO_USER="${REELTINEE_DEMO_USER:-}" \
+    TEST_RUNNER_REELTINEE_DEMO_PASSWORD="${REELTINEE_DEMO_PASSWORD:-}" \
+    xcodebuild test -project Reeltinee.xcodeproj -scheme "$1" \
         -destination "platform=$( [ "$5" = tv ] && echo tvOS || echo iOS ) Simulator,name=$3" \
         -only-testing:"$2" -derivedDataPath "build/dd-store-$5" -resultBundlePath "$RESULTS/store-$5.xcresult" \
         -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -quiet >"$RESULTS/store-$5.log" 2>&1 ||
-        { cat "$RESULTS/store-$5.log"; echo "== $5: the capture test failed (see $RESULTS/store-$5.xcresult)"; return 1; }
+        { cat "$RESULTS/store-$5.log"; echo "== $5: the capture test failed (see $RESULTS/store-$5.xcresult)"
+          # The log says only "TEST FAILED": print why, which the job log otherwise never shows.
+          xcrun xcresulttool get test-results summary --path "$RESULTS/store-$5.xcresult" --format json 2>/dev/null |
+              /usr/bin/python3 -I -c 'import json, sys
+for f in json.load(sys.stdin).get("testFailures", []):
+    print("== " + f.get("testName", "?") + ": " + f.get("failureText", "?"))' || true
+          return 1; }
     work=$(mktemp -d "${TMPDIR:-/tmp}/store.XXXXXX")
     xcrun xcresulttool export attachments --path "$RESULTS/store-$5.xcresult" --output-path "$work" >/dev/null
     /usr/bin/python3 -I - "$work" "$4" <<'PY'

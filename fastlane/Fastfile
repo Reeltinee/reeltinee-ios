@@ -50,9 +50,9 @@ def listing(platform:, app_identifier:, screenshots:, submit: false)
       export_compliance_uses_encryption: false,
       # No advertising identifier.
       add_id_info_uses_idfa: false,
-      # It plays from the viewer's server; the review server holds only CC BY
-      # and public-domain films (README.md, "App Store"). The owner
-      # confirms this answer before submitting.
+      # It plays from the viewer's server; the review server holds only openly
+      # licensed and public-domain material (review_information/notes.txt). The
+      # owner confirms this answer before submitting.
       content_rights_contains_third_party_content: true,
       content_rights_has_rights: true
     }

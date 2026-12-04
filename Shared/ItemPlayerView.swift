@@ -1,20 +1,28 @@
 import AetherEngine
 import SwiftUI
 
-/// The film and episode player, with the live player's feel. On iPhone a
-/// tap shows the controls: close, the title, the track menu, −10 s, play
-/// and pause, +10 s, and the scrubber. On Apple TV the remote does it:
-/// left and right skip 10 s, up and down 5 minutes (presses in a row add
-/// up), play/pause pauses, select opens the settings, Menu closes.
+/// The film and episode player, with the live player's feel. On iPhone and
+/// iPad a tap shows the shared player spec's controls (PhonePlayer.swift): close, Picture in Picture and AirPlay; −10 s, play
+/// and pause, +30 s; the detail line, the title and the scrubber; Subtitles
+/// and Settings, which open one sheet. On Apple TV a file the engine plays
+/// itself gets the TV's own player (NativePlayer.swift):
+/// the transport bar with these menus, Skip Intro and Next Episode over the
+/// picture. A conversion, whose timeline is the server's, keeps the
+/// engine's surface with a bar drawn to match: left skips back 10 s and
+/// right ahead 30 s (the owner's pick), up
+/// and down 5 minutes (presses in a row add up), play/pause pauses, select
+/// opens the settings (or takes Skip Intro), Menu closes.
 /// An item with several versions lists them in the same menu, the
 /// streamed copies last under "Streamed copies"; while one plays, the
-/// title says "Streamed". The same menu sets low data mode
-///; a
-/// ticket asked for in it says "Low data" under the title.
+/// title says "Streamed". The same menu sets the quality (Auto or a size
+/// the ticket offers) and Save data, low data mode; a
+/// ticket asked for in Save data says "Save data" under the title.
 struct ItemPlayerView: View {
     @ObservedObject private var player = ItemPlayer.shared
     #if os(tvOS)
     @ObservedObject private var lowData = LowData.shared
+    /// The route and the AVPlayer decide between the native player and the surface.
+    @ObservedObject private var engine = LivePlayer.shared.engine
     #endif
     @State private var chrome = true
     @State private var hideTask: Task<Void, Never>?
@@ -22,11 +30,91 @@ struct ItemPlayerView: View {
     @State private var showTracks = false
     @FocusState private var focused: Bool
     #else
-    @State private var showPlayOn = false
+    /// The settings sheet (Audio, Subtitles, Quality, Save data, Play on) or Play on's.
+    @State private var sheet: PlayerSheet?
+    /// The sheet's audio and subtitle picks for this item.
+    @State private var picks = TrackPicks()
     #endif
 
     var body: some View {
         #if os(tvOS)
+        if native {
+            nativeScreen
+        } else {
+            surfaceScreen
+        }
+        #else
+        screen
+            .contentShape(Rectangle())
+            .onTapGesture { chrome.toggle(); scheduleHide() }
+            .statusBarHidden(!chrome)
+            // On the screen, not the top bar: the bar hides under an open sheet.
+            .sheet(item: $sheet) { which in
+                if which == .playOn {
+                    PlayOnSheet()
+                } else {
+                    EnginePlayerSheet(engine: player.engine, picks: $picks,
+                                      qualities: player.qualities, pickQuality: { player.pickQuality($0) },
+                                      versions: player.versions, pickVersion: { player.pickVersion($0) },
+                                      playOn: { sheet = .playOn }, atSubtitles: which == .subtitles)
+                }
+            }
+            .onChange(of: player.item?.ref) { picks = TrackPicks() }
+        #endif
+    }
+
+    #if os(tvOS)
+    /// The Apple TV's own player (NativePlayer.swift) while the engine plays
+    /// the file itself; a conversion's timeline is the server's, so it keeps
+    /// the surface and the bar drawn to match.
+    private var native: Bool {
+        player.direct && !player.remote && NativeTransport.available(engine)
+    }
+
+    private var nativeScreen: some View {
+        ZStack {
+            NativePlayer(engine: player.engine, transport: transport)
+                .ignoresSafeArea()
+            Group {
+                status
+                noticeView
+            }
+            .allowsHitTesting(false)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .onExitCommand { player.close() }
+    }
+
+    private var transport: NativeTransport {
+        NativeTransport(
+            title: player.item?.title ?? "",
+            subtitle: player.item?.subtitle ?? (player.streamed ? "Streamed" : nil),
+            menus: { [player, lowData, engine] in
+                var menus: [UIMenuElement] = []
+                if let m = NativeMenus.versions(player.versions, pick: { player.pickVersion($0) }) { menus.append(m) }
+                menus += NativeMenus.tracks(engine)
+                if let m = NativeMenus.quality(player.qualities, pick: { player.pickQuality($0) }) { menus.append(m) }
+                menus.append(NativeMenus.saveData(lowData))
+                return menus
+            },
+            actions: { [player] in
+                if let segment = player.skippable {
+                    return [UIAction(title: segment.skipLabel, image: UIImage(systemName: "forward.end.fill")) { _ in
+                        player.skipSegment()
+                    }]
+                }
+                if player.offersNext {
+                    return [UIAction(title: "Next Episode", image: UIImage(systemName: "forward.end.alt.fill")) { _ in
+                        player.playNext()
+                    }]
+                }
+                return []
+            },
+            overlay: AnyView(SubtitleOverlay(engine: player.engine))
+        )
+    }
+
+    private var surfaceScreen: some View {
         // A button so select reaches it; it holds the remote's focus, which
         // would otherwise stay with the library behind.
         Button {
@@ -50,7 +138,7 @@ struct ItemPlayerView: View {
         .onMoveCommand { direction in
             switch direction {
             case .left: player.skip(-10)
-            case .right: player.skip(10)
+            case .right: player.skip(30)
             case .up: player.skip(300)
             case .down: player.skip(-300)
             @unknown default: break
@@ -58,18 +146,12 @@ struct ItemPlayerView: View {
             poke()
         }
         .confirmationDialog("Settings", isPresented: $showTracks, titleVisibility: .visible) {
-            trackChoices(player.engine, versions: player.versions, pick: { player.pickVersion($0) }, lowData: lowData)
+            trackChoices(player.engine, versions: player.versions, pick: { player.pickVersion($0) }, lowData: lowData,
+                         qualities: player.qualities, pickQuality: { player.pickQuality($0) })
         }
         .onChange(of: showTracks) { _, open in if !open { focused = true } }
-        #else
-        screen
-            .contentShape(Rectangle())
-            .onTapGesture { chrome.toggle(); scheduleHide() }
-            .statusBarHidden(!chrome)
-            // On the screen, not the top bar: the bar hides under an open sheet.
-            .sheet(isPresented: $showPlayOn) { PlayOnSheet() }
-        #endif
     }
+    #endif
 
     private var screen: some View {
         ZStack {
@@ -82,24 +164,9 @@ struct ItemPlayerView: View {
                 Color.black.opacity(0.5).ignoresSafeArea()
                 ProgressView().tint(.white)
             }
-            if player.showsCover {
-                VStack(spacing: 16) {
-                    if player.message == nil || player.message == "Up next…" { ProgressView().tint(.white) }
-                    if let message = player.message {
-                        Text(message).foregroundStyle(.white).multilineTextAlignment(.center).padding()
-                    }
-                }
-            } else if let message = player.message {
-                VStack {
-                    Spacer()
-                    Text(message).font(.brand(.footnote)).padding(10)
-                        .background(.black.opacity(0.6), in: Capsule())
-                        .foregroundStyle(.white)
-                        .padding(.bottom, 40)
-                }
-            }
+            status
             #if os(iOS)
-            CastStatus(playOn: { showPlayOn = true })
+            CastStatus(playOn: { sheet = .playOn })
             #endif
             if chrome {
                 #if os(iOS)
@@ -109,34 +176,62 @@ struct ItemPlayerView: View {
                 #endif
             }
             offers
-            if let notice = player.notice {
-                VStack {
-                    Text(notice)
-                        #if os(tvOS)
-                        .font(.brand(.callout))
-                        #else
-                        .font(.brand(.footnote))
-                        #endif
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
-                        .foregroundStyle(.white)
-                    Spacer()
-                }
-                .padding(.horizontal)
-                #if os(tvOS)
-                .padding(.top, 220)
-                #else
-                .padding(.top, 72)
-                #endif
-                .allowsHitTesting(false)
-            }
+            noticeView
         }
         .onAppear { scheduleHide() }
         .onChange(of: player.item?.ref) { poke() }
         .onChange(of: player.showsCover || player.message != nil) { _, stuck in
             if stuck { poke() }
+        }
+    }
+
+    /// The cover while the video starts or after it failed, and a message
+    /// over the picture.
+    @ViewBuilder
+    private var status: some View {
+        if player.showsCover {
+            VStack(spacing: 16) {
+                if player.message == nil || player.message == "Up next…" { ProgressView().tint(.white) }
+                if let message = player.message {
+                    Text(message).foregroundStyle(.white).multilineTextAlignment(.center).padding()
+                }
+            }
+        } else if let message = player.message {
+            VStack {
+                Spacer()
+                Text(message).font(.brand(.footnote)).padding(10)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .foregroundStyle(.white)
+                    .padding(.bottom, 40)
+            }
+        }
+    }
+
+    /// A passing note at the top (a fallback onto another way of playing).
+    @ViewBuilder
+    private var noticeView: some View {
+        if let notice = player.notice {
+            VStack {
+                Text(notice)
+                    #if os(tvOS)
+                    .font(.brand(.callout))
+                    #else
+                    .font(.brand(.footnote))
+                    #endif
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+                    .foregroundStyle(.white)
+                Spacer()
+            }
+            .padding(.horizontal)
+            #if os(tvOS)
+            .padding(.top, 220)
+            #else
+            .padding(.top, 72)
+            #endif
+            .allowsHitTesting(false)
         }
     }
 
@@ -179,16 +274,15 @@ struct ItemPlayerView: View {
         }
         .foregroundStyle(.white)
         #else
-        // The screen is the focused button; this only says what select does.
-        HStack(spacing: 10) {
-            Text("select").font(.brand(.caption)).opacity(0.7)
-            Label(title, systemImage: systemImage).font(.brand(.headline))
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 14)
-        .background(.black.opacity(0.6), in: Capsule())
-        .foregroundStyle(.white)
-        .allowsHitTesting(false)
+        // The screen is the focused button and select takes this, as a
+        // tvOS player's button over the picture.
+        Label(title, systemImage: systemImage)
+            .font(.brand(.headline))
+            .padding(.horizontal, 28)
+            .padding(.vertical, 16)
+            .background(.white, in: Capsule())
+            .foregroundStyle(.black)
+            .allowsHitTesting(false)
         #endif
     }
 
@@ -197,124 +291,52 @@ struct ItemPlayerView: View {
         scheduleHide()
     }
 
-    /// Where the item is, redrawn every half second.
-    private func timeline() -> some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-            let duration = max(player.duration, 1)
-            let position = min(max(player.position, 0), duration)
-            HStack(spacing: 12) {
-                Text(Format.clock(position)).monospacedDigit()
-                #if os(iOS)
-                // Every change goes to the player, which waits for the drag
-                // to settle before it seeks.
-                Slider(value: Binding(get: { position }, set: { player.seek(to: $0) }), in: 0...duration,
-                       onEditingChanged: { _ in scheduleHide() })
-                .tint(Color.reeltineeProgress)
-                #else
-                ProgressView(value: position, total: duration).tint(Color.reeltineeProgress)
-                #endif
-                Text("-" + Format.clock(duration - position)).monospacedDigit()
-            }
-            .font(.brand(.footnote))
-        }
-    }
-
     #if os(tvOS)
+    /// The tvOS transport bar's look, for a conversion or the software
+    /// route, where the native player can't be used.
     private var banner: some View {
-        VStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(player.item?.title ?? "").font(.brand(.headline))
-                if let line = player.item?.subtitle, !line.isEmpty {
-                    Text(line).font(.brand(.callout)).opacity(0.8)
-                }
-                badges
-            }
-            .lineLimit(1)
-            .padding(28)
-            .frame(maxWidth: 900, alignment: .leading)
-            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Spacer()
-            if !player.showsCover {
-                VStack(alignment: .leading, spacing: 10) {
-                    timeline()
-                    Text("◀ ▶  10 seconds     ▲ ▼  5 minutes     select  settings")
-                        .font(.brand(.caption)).opacity(0.7)
-                }
-                .padding(28)
-                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
-            }
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            TVTransportBar(title: player.item?.title ?? "",
+                           subtitle: player.item?.subtitle,
+                           badges: AnyView(badges),
+                           position: player.showsCover ? nil : player.position,
+                           duration: player.showsCover ? nil : max(player.duration, 1),
+                           paused: !player.playing)
         }
-        .foregroundStyle(.white)
-        .padding(60)
-        .allowsHitTesting(false)
     }
     #endif
 
     #if os(iOS)
+    /// The shared player spec's controls (PhonePlayer.swift): close, Picture
+    /// in Picture and AirPlay; back 10 s, play/pause, forward 30 s; the
+    /// detail line, the title, the scrubber, Subtitles and Settings.
     private var controls: some View {
-        VStack {
-            HStack(spacing: 16) {
-                Button { player.close() } label: {
-                    Image(systemName: "xmark").font(.brand(.title2, .semibold))
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Close")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(player.item?.title ?? "").font(.brand(.headline))
-                    if let line = player.item?.subtitle, !line.isEmpty {
-                        Text(line).font(.brand(.footnote)).opacity(0.8)
-                    }
-                    badges
-                }
-                .lineLimit(1)
-                Spacer()
-                PictureInPictureButton()
-                PlayOnButton { showPlayOn = true }
-                TrackMenu(engine: player.engine, versions: player.versions,
-                          pick: { player.pickVersion($0) }, changed: scheduleHide)
-            }
-            .padding(.horizontal)
-            .background(LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea())
-            Spacer()
-            HStack(spacing: 44) {
-                Button { player.skip(-10); scheduleHide() } label: {
-                    Image(systemName: "gobackward.10").font(.system(size: 32))
-                        .frame(width: 64, height: 64)
-                }
-                .accessibilityLabel("Back 10 seconds")
-                Button { player.togglePause(); scheduleHide() } label: {
-                    Image(systemName: player.playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 44))
-                        .frame(width: 88, height: 88)
-                }
-                .accessibilityLabel(player.playing ? "Pause" : "Play")
-                // The seek spinner sits where this button does.
-                .opacity(player.seekWaiting ? 0 : 1)
-                .disabled(player.seekWaiting)
-                Button { player.skip(10); scheduleHide() } label: {
-                    Image(systemName: "goforward.10").font(.system(size: 32))
-                        .frame(width: 64, height: 64)
-                }
-                .accessibilityLabel("Forward 10 seconds")
-            }
-            .opacity(player.showsCover ? 0 : 1)
-            .disabled(player.showsCover)
-            Spacer()
-            if !player.showsCover {
-                timeline()
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                    .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                        .ignoresSafeArea())
+        PhonePlayerControls(
+            title: player.item?.heading ?? "",
+            detail: player.item?.detailLine,
+            badges: player.streamed || player.lowData ? AnyView(badges) : nil,
+            showsPlayback: !player.showsCover,
+            subtitlesOn: player.engine.activeSubtitleTrackIndex != nil,
+            close: { player.close() },
+            playOn: { sheet = .playOn },
+            sheet: { sheet = $0; scheduleHide() }
+        ) {
+            PhoneTransport(playing: player.playing, waiting: player.seekWaiting,
+                           back: { player.skip(-10); scheduleHide() },
+                           playPause: { player.togglePause(); scheduleHide() },
+                           forward: { player.skip(30); scheduleHide() })
+        } scrubber: {
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                // Every change goes to the player, which waits for the drag
+                // to settle before it seeks.
+                PhoneScrubber(position: player.position, duration: player.duration,
+                              seek: { player.seek(to: $0) }, editing: { _ in scheduleHide() })
             }
         }
-        .foregroundStyle(.white)
     }
     #endif
 
-    /// "Streamed" and "Low data" under the title, for the ticket playing.
+    /// "Streamed" and "Save data" under the title, for the ticket playing.
     @ViewBuilder
     private var badges: some View {
         if player.streamed || player.lowData {
@@ -367,7 +389,7 @@ private struct StreamedBadge: View {
 /// Under the title while the ticket playing was asked for in low data mode.
 private struct LowDataBadge: View {
     var body: some View {
-        Text("Low data")
+        Text("Save data")
             #if os(tvOS)
             .font(.brand(.caption, .semibold))
             #else
@@ -378,7 +400,7 @@ private struct LowDataBadge: View {
             .padding(.vertical, 2)
             .background(Color.orange.opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
             .foregroundStyle(Color(red: 1, green: 0.87, blue: 0.6))
-            .accessibilityLabel("Low data mode: up to 720p and about 4 Mbps")
+            .accessibilityLabel("Save data: up to 720p and about 4 Mbps")
     }
 }
 
@@ -445,6 +467,8 @@ enum TrackName {
 func trackChoices(_ engine: AetherEngine, versions: [MediaVersion] = [],
                           pick: @escaping (String) -> Void = { _ in },
                           lowData: LowData? = nil,
+                          qualities: [Quality] = [],
+                          pickQuality: @escaping (Int) -> Void = { _ in },
                           changed: @escaping () -> Void = {}) -> some View {
     let owned = versions.filter { $0.streamed != true }
     let streamed = versions.filter { $0.streamed == true }
@@ -470,6 +494,9 @@ func trackChoices(_ engine: AetherEngine, versions: [MediaVersion] = [],
         #endif
     }
     #if os(iOS)
+    if !qualities.isEmpty {
+        qualityChoices(qualities, pick: pickQuality, changed: changed)
+    }
     if let lowData {
         lowDataChoices(lowData, changed: changed)
     }
@@ -511,10 +538,13 @@ func trackChoices(_ engine: AetherEngine, versions: [MediaVersion] = [],
             }
         }
     }
-    if engine.audioTracks.count <= 1 && engine.subtitleTracks.isEmpty && versions.isEmpty {
+    if engine.audioTracks.count <= 1 && engine.subtitleTracks.isEmpty && versions.isEmpty && qualities.isEmpty {
         Button("This video has one audio track and no subtitles") {}
     }
     #if os(tvOS)
+    if !qualities.isEmpty {
+        qualityChoices(qualities, pick: pickQuality, changed: changed)
+    }
     if let lowData {
         lowDataChoices(lowData, changed: changed)
     }
@@ -540,7 +570,57 @@ struct VersionLines {
     }
 }
 
-/// Low data mode's row: on iPhone a submenu, "Low data: Auto (on)"; in
+/// The Quality row: on iPhone a submenu, "Quality: Auto", with Auto (what it
+/// does under it) and the sizes the ticket offers, each converted on the
+/// server; in the Apple TV's dialog a button for each. A pick plays from
+/// where the play is, and is kept for this device (QualitySetting).
+@MainActor @ViewBuilder
+private func qualityChoices(_ qualities: [Quality], pick: @escaping (Int) -> Void,
+                            changed: @escaping () -> Void) -> some View {
+    // A size the ticket doesn't offer (the source is no taller) is Auto here.
+    let now = qualities.first(where: { $0.height == QualitySetting.height })
+    #if os(iOS)
+    Menu {
+        Section(QualitySetting.autoHint) {
+            Button {
+                pick(0)
+                changed()
+            } label: {
+                trackChoice("Auto", on: now == nil)
+            }
+        }
+        Section("Converted on the server") {
+            ForEach(qualities) { q in
+                Button {
+                    pick(q.height)
+                    changed()
+                } label: {
+                    trackChoice(q.label, on: now == q)
+                }
+            }
+        }
+    } label: {
+        Text("Quality: " + (now?.label ?? "Auto"))
+    }
+    #else
+    Button {
+        pick(0)
+        changed()
+    } label: {
+        trackChoice("Quality: Auto", on: now == nil)
+    }
+    ForEach(qualities) { q in
+        Button {
+            pick(q.height)
+            changed()
+        } label: {
+            trackChoice("Quality: " + q.label, on: now == q)
+        }
+    }
+    #endif
+}
+
+/// Save data's row (low data mode): on iPhone a submenu, "Save data: Auto (on)"; in
 /// the Apple TV's dialog, which has no submenus, a button for each
 /// setting. A change applies to the next ticket.
 @MainActor @ViewBuilder
@@ -558,7 +638,7 @@ private func lowDataChoices(_ lowData: LowData, changed: @escaping () -> Void) -
             }
         }
     } label: {
-        Text("Low data: " + lowData.label)
+        Text("Save data: " + lowData.label)
     }
     #else
     ForEach(LowData.Setting.allCases) { s in
@@ -566,7 +646,7 @@ private func lowDataChoices(_ lowData: LowData, changed: @escaping () -> Void) -
             lowData.setting = s
             changed()
         } label: {
-            trackChoice("Low data: " + lowData.label(for: s), on: lowData.setting == s)
+            trackChoice("Save data: " + lowData.label(for: s), on: lowData.setting == s)
         }
     }
     #endif
@@ -593,28 +673,6 @@ private func trackChoice(_ text: String, on: Bool) -> some View {
         Text(text)
     }
 }
-
-#if os(iOS)
-/// The top bar's settings menu: versions, audio and subtitles when
-/// there's a choice, and low data mode always.
-private struct TrackMenu: View {
-    @ObservedObject var engine: AetherEngine
-    @ObservedObject private var lowData = LowData.shared
-    let versions: [MediaVersion]
-    let pick: (String) -> Void
-    let changed: () -> Void
-
-    var body: some View {
-        Menu {
-            trackChoices(engine, versions: versions, pick: pick, lowData: lowData, changed: changed)
-        } label: {
-            Image(systemName: "gearshape").font(.brand(.title2))
-                .frame(width: 44, height: 44)
-        }
-        .accessibilityLabel("Settings")
-    }
-}
-#endif
 
 // MARK: - Subtitles
 

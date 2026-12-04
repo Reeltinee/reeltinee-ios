@@ -116,6 +116,60 @@ struct SourceBrief: Decodable, Hashable {
 struct ItemPage: Decodable {
     let items: [LibraryItem]
     var next: String?
+    /// /search: a source hadn't answered in time; asking
+    /// again a few seconds later brings its results. Absent: complete.
+    var incomplete: Bool?
+}
+
+/// A search's answer: the films and series, and whether a slow source may
+/// still add to them.
+struct SearchResult: Equatable {
+    var items: [LibraryItem]
+    var incomplete = false
+}
+
+/// Search's wait for slow sources: while the server
+/// says its answer is incomplete, ask again up to `retries` times, `delay`
+/// apart, adding what comes back after what's shown, so nothing already on
+/// screen moves.
+enum SearchRetry {
+    static let retries = 3
+    static let delay: Duration = .seconds(3)
+
+    /// The results shown, then the new ones in the server's order; an item
+    /// already shown keeps its place.
+    static func merge(_ shown: [LibraryItem], _ fresh: [LibraryItem]) -> [LibraryItem] {
+        var seen = Set(shown.map(\.ref))
+        var out = shown
+        for item in fresh where seen.insert(item.ref).inserted {
+            out.append(item)
+        }
+        return out
+    }
+
+    /// Runs one search with its retries. `update` gets the results so far and
+    /// whether to say "Still searching…"; the first answer's error is
+    /// thrown, a retry's is let go (the next retry, or the last results,
+    /// stand).
+    @MainActor
+    static func run(fetch: () async throws -> SearchResult,
+                    sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                    update: (_ items: [LibraryItem], _ stillSearching: Bool) -> Void) async throws {
+        let first = try await fetch()
+        var items = first.items
+        var incomplete = first.incomplete
+        update(items, incomplete)
+        var tries = 0
+        while incomplete && tries < retries {
+            try await sleep(delay)
+            tries += 1
+            if let again = try? await fetch() {
+                items = merge(items, again.items)
+                incomplete = again.incomplete
+            }
+            update(items, incomplete && tries < retries)
+        }
+    }
 }
 
 struct LibraryHome: Decodable {
@@ -275,7 +329,7 @@ struct StopRequest: Encodable {
 /// itself, read with Range, seeking on the device); Reeltinee converts only
 /// what's left out. Dolby Vision without an HDR10 base stays out: Reeltinee
 /// would tone-map it rather than send a stream the panel shows in the
-/// wrong colours (as the web's deviceProfile.ts reasons).
+/// wrong colors (as the web's deviceProfile.ts reasons).
 struct DeviceProfile: Encodable {
     struct Video: Encodable {
         let codec: String
@@ -420,6 +474,12 @@ extension ItemDetail {
 enum Format {
     /// 1:02:03 or 4:05; 0:00 for a time the engine doesn't know yet (NaN,
     /// or an endless stream's infinite length), which Int() would trap on.
+    /// Seconds as whole milliseconds; 0 for a time the engine doesn't know
+    /// yet (NaN, infinite), which Int64() would trap on.
+    static func ms(_ seconds: Double) -> Int64 {
+        seconds.isFinite ? Int64(min(max(seconds, -1e12), 1e12) * 1000) : 0
+    }
+
     static func clock(_ seconds: Double) -> String {
         let s = seconds.isFinite ? Int(min(max(seconds, 0), 1e9)) : 0
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
@@ -753,7 +813,7 @@ struct HeroArt {
     var show: ItemDetail?
     var backdrop: String?
     /// Every step of the walk answered. A fetch that failed or was
-    /// cancelled part way leaves it false, and such details are neither
+    /// canceled part way leaves it false, and such details are neither
     /// cached nor allowed to replace complete ones.
     var complete = false
 
@@ -761,7 +821,7 @@ struct HeroArt {
 
     static func cached(_ ref: String) -> HeroArt? { cache[ref] }
 
-    /// The details, or nil when the task was cancelled or nothing came
+    /// The details, or nil when the task was canceled or nothing came
     /// back: the caller then keeps what it shows rather than blanking it.
     @MainActor static func load(_ item: LibraryItem, client: ReeltineeClient) async -> HeroArt? {
         var chain: [ItemDetail] = []
@@ -1085,7 +1145,7 @@ struct ArtworkImage: View {
             return
         }
         // A new path: the old image goes, so a failed load never leaves
-        // another item's (an earlier programme's) art showing.
+        // another item's (an earlier program's) art showing.
         image = nil
         guard let data = try? await client.imageData(path), let full = UIImage(data: data) else { return }
         let long = max(full.size.width, full.size.height)

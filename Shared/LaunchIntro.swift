@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The launch animation, "Showtime" (Branding/LAUNCH.md): on a cold launch
-// the drive-in at dusk comes up out of the launch screen's colour, the
+// the drive-in at dusk comes up out of the launch screen's color, the
 // marquee R's bulbs chase on until it glows, "eeltinee" writes itself in,
 // the swoosh draws and the starburst twinkles; then the drive-in screen
 // glows on, and opens to fill the display with the app's first screen.
@@ -13,8 +13,7 @@ import SwiftUI
 // and a crossfade. No sound. Not on a return to the app, nor after Sign
 // Out: it belongs to the launch.
 //
-// Every logo element is the kit's (Branding/kit/logos/wordmark-*.svg):
-// the marquee R from its geometry, the script and swoosh as cut-out
+// The marquee R uses generated brand geometry. The script and swoosh are cut-out
 // layers on the lockup's own 754x245 canvas, so they line up exactly.
 
 /// Tells the intro when Home's first load has settled.
@@ -53,7 +52,7 @@ struct LaunchIntro: View {
     static let plainFade = 0.25
     /// However slow Home is, the intro gives way after this long.
     static let longest = 6.0
-    /// The launch screen's colour (LaunchInk): the first frame is exactly it.
+    /// The launch screen's color (LaunchInk): the first frame is exactly it.
     static let launchInk = Color(hex: 0x102B2D)
 
     var body: some View {
@@ -164,7 +163,7 @@ struct LaunchIntro: View {
 
 /// Everything the intro draws at one moment, each 0...1.
 struct ShowtimeLook {
-    /// The scene up out of the launch colour.
+    /// The scene up out of the launch color.
     var scene = 0.0
     /// How far round the R the bulbs have lit.
     var chase = 0.0
@@ -320,7 +319,7 @@ private struct ShowtimeFrame: View {
         }
     }
 
-    /// The lockup: the marquee R drawn from the kit's geometry, the script
+    /// The lockup: the marquee R drawn from the shared brand geometry, the script
     /// and swoosh as the kit's own layers, and the starburst.
     private func logo(_ l: ShowtimeLayout, _ c: Scene) -> some View {
         let frame = l.logo
@@ -400,39 +399,34 @@ private struct ShowtimeLayout {
     }
 }
 
-/// The marquee R (Branding/tools/brand.py R_PATH and R_BULBS, the kit's
-/// own geometry) in its 240 box: coral face, cream rim, and the bulbs
+/// The marquee R in its 240 box: coral face, cream rim, and the bulbs
 /// lighting one after another round the letter.
 private struct MarqueeR: View {
     let scale: CGFloat
     let face: Color
     let look: ShowtimeLook
 
-    static let bulbs: [CGPoint] = [
-        CGPoint(x: 65, y: 41), CGPoint(x: 94, y: 41), CGPoint(x: 123, y: 41), CGPoint(x: 151, y: 42),
-        CGPoint(x: 177, y: 55), CGPoint(x: 183, y: 80), CGPoint(x: 169, y: 105), CGPoint(x: 144, y: 122),
-        CGPoint(x: 111, y: 123), CGPoint(x: 76, y: 83), CGPoint(x: 68, y: 111), CGPoint(x: 59, y: 141),
-        CGPoint(x: 50, y: 171), CGPoint(x: 42, y: 190), CGPoint(x: 139, y: 152), CGPoint(x: 155, y: 175),
-        CGPoint(x: 170, y: 191),
-    ]
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let cream = Color(hex: 0xF7E9DB)
         let warm = Color(hex: 0xFFD98A)
+        let density = 240 * scale * displayScale <= MarqueeGeometry.smallMaxPixels
+            ? MarqueeGeometry.small : MarqueeGeometry.full
         ZStack(alignment: .topLeading) {
             RShape()
                 .fill(face, style: FillStyle(eoFill: true))
-                .overlay { RShape().stroke(cream, style: StrokeStyle(lineWidth: 7 * scale, lineJoin: .round)) }
+                .overlay { RShape().stroke(cream, style: StrokeStyle(lineWidth: density.rimWidth * scale, lineJoin: .round)) }
                 .frame(width: 240 * scale, height: 240 * scale)
                 .shadow(color: Color(hex: 0xF6B347).opacity(0.55 * look.glow), radius: 18 * scale)
-            ForEach(Self.bulbs.indices, id: \.self) { i in
-                let on = bulb(i)
+            ForEach(density.bulbs.indices, id: \.self) { i in
+                let on = bulb(i, count: density.bulbs.count)
                 Circle()
                     .fill(on > 0.5 ? warm : cream)
                     .opacity(0.3 + 0.7 * on)
-                    .frame(width: 13 * scale, height: 13 * scale)
+                    .frame(width: 2 * density.radius * scale, height: 2 * density.radius * scale)
                     .shadow(color: warm.opacity(0.8 * on), radius: 6 * scale)
-                    .position(x: Self.bulbs[i].x * scale, y: Self.bulbs[i].y * scale)
+                    .position(x: density.bulbs[i].x * scale, y: density.bulbs[i].y * scale)
             }
         }
         .frame(width: 240 * scale, height: 240 * scale, alignment: .topLeading)
@@ -440,8 +434,8 @@ private struct MarqueeR: View {
 
     /// How lit bulb i is: lit in turn through the chase; while waiting,
     /// every third bulb a little brighter, stepping round.
-    private func bulb(_ i: Int) -> Double {
-        let n = Double(Self.bulbs.count)
+    private func bulb(_ i: Int, count: Int) -> Double {
+        let n = Double(count)
         let at = Double(i) / n
         let on = min(max((look.chase - at) * n, 0), 1)
         if let step = look.idleStep {
@@ -450,34 +444,9 @@ private struct MarqueeR: View {
         return on
     }
 
-    /// The R: "M52 20 H142 C192 20 214 48 205 84 C200 108 183 125 159 135
-    /// L207 205 H150 L109 143 H91 L74 205 H22 L66 62 H39 Z M105 61 L93 105
-    /// H129 C146 105 157 96 160 82 C163 69 154 61 138 61 Z" in a 240 box.
     struct RShape: Shape {
         func path(in rect: CGRect) -> Path {
-            let k = min(rect.width, rect.height) / 240
-            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
-            var path = Path()
-            path.move(to: p(52, 20))
-            path.addLine(to: p(142, 20))
-            path.addCurve(to: p(205, 84), control1: p(192, 20), control2: p(214, 48))
-            path.addCurve(to: p(159, 135), control1: p(200, 108), control2: p(183, 125))
-            path.addLine(to: p(207, 205))
-            path.addLine(to: p(150, 205))
-            path.addLine(to: p(109, 143))
-            path.addLine(to: p(91, 143))
-            path.addLine(to: p(74, 205))
-            path.addLine(to: p(22, 205))
-            path.addLine(to: p(66, 62))
-            path.addLine(to: p(39, 62))
-            path.closeSubpath()
-            path.move(to: p(105, 61))
-            path.addLine(to: p(93, 105))
-            path.addLine(to: p(129, 105))
-            path.addCurve(to: p(160, 82), control1: p(146, 105), control2: p(157, 96))
-            path.addCurve(to: p(138, 61), control1: p(163, 69), control2: p(154, 61))
-            path.closeSubpath()
-            return path
+            MarqueeGeometry.outline(in: rect)
         }
     }
 }

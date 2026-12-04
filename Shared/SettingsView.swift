@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -5,12 +6,14 @@ import UIKit
 
 /// Settings: which server the app is signed in to (and a switch to
 /// another), the theme and app icon, the app's version, its privacy policy
-/// and acknowledgements, and Sign Out (also in the guide's menu).
+/// and acknowledgments, and Sign Out. A tab on Apple TV; on iPhone and iPad
+/// the header's account button opens it as a sheet (RootHeader).
 struct SettingsView: View {
     @EnvironmentObject private var app: AppModel
     @ObservedObject private var themes = ThemeStore.shared
     @State private var confirmSignOut = false
     @State private var showServers = false
+    @Environment(\.dismiss) private var dismiss
 
     private var serverHost: String {
         URL(string: app.server)?.host() ?? app.server
@@ -51,6 +54,8 @@ struct SettingsView: View {
                     if let accountURL {
                         Link("Manage Your Account", destination: accountURL)
                     }
+                    // Signs an Apple TV in from this phone, nothing typed on the TV.
+                    NavigationLink("Set Up Apple TV") { TVSetupView() }
                     #endif
                 } header: {
                     SettingsHeader("Account")
@@ -69,7 +74,7 @@ struct SettingsView: View {
                     NavigationLink("Privacy Policy") {
                         LegalText(title: "Privacy Policy", file: "PrivacyPolicy", markdown: true)
                     }
-                    NavigationLink("Acknowledgements") { Acknowledgements() }
+                    NavigationLink("Acknowledgments") { Acknowledgements() }
                 } header: {
                     SettingsHeader("Reeltinee")
                 }
@@ -87,6 +92,13 @@ struct SettingsView: View {
             .modifier(ReadableWidth())
             #endif
             .navigationTitle("Settings")
+            #if os(iOS)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            #endif
         }
         .sheet(isPresented: $showServers) { ServerPicker().environmentObject(app) }
         .confirmationDialog("Sign out of Reeltinee?", isPresented: $confirmSignOut) {
@@ -116,7 +128,12 @@ struct SettingsView: View {
                     ThemeCard(theme: theme, selected: themes.theme == theme) { themes.theme = theme }
                 }
             }
+            // Inset from the row's edges: the grouped section's rounded
+            // corners (larger than the cards' since iOS 26) otherwise clip
+            // the outer cards' corners and the chosen one's outline
+            // (the owner's first TestFlight build).
             .padding(.vertical, 4)
+            .padding(.horizontal, 10)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
         } header: {
@@ -126,7 +143,7 @@ struct SettingsView: View {
     }
 }
 
-/// A section's header: the display face, tracked, in the muted text colour.
+/// A section's header: the display face, tracked, in the muted text color.
 private struct SettingsHeader: View {
     let title: String
 
@@ -153,7 +170,7 @@ private extension View {
 }
 
 #if os(iOS)
-/// A theme to choose: a swatch of its colours with the marquee R, and its
+/// A theme to choose: a swatch of its colors with the marquee R, and its
 /// name. The chosen one has the `focus` outline and a check.
 private struct ThemeCard: View {
     let theme: AppTheme
@@ -272,7 +289,7 @@ private struct AppIconSection: View {
 }
 #endif
 
-/// The licences of what the app is built with, as each asks to travel with
+/// The licenses of what the app is built with, as each asks to travel with
 /// the app: the playback engine (LGPL, with the source of the exact
 /// version), the libraries inside it, Google Cast on iPhone and iPad, and the
 /// brand's fonts. Texts in Support/Shared/Legal and Support/Shared/Fonts;
@@ -322,18 +339,18 @@ struct Acknowledgements: View {
                     #endif
                 }
             } footer: {
-                Text("Reeltinee is built with this software, used under these licences.")
+                Text("Reeltinee is built with this software, used under these licenses.")
             }
         }
         #if os(iOS)
         .scrollContentBackground(.hidden)
         .background(Color.ink)
         #endif
-        .navigationTitle("Acknowledgements")
+        .navigationTitle("Acknowledgments")
     }
 }
 
-/// A bundled .txt, paragraph by paragraph: a licence, or the privacy policy
+/// A bundled .txt, paragraph by paragraph: a license, or the privacy policy
 /// (Markdown: its headings, bullets, bold and links are shown as such).
 struct LegalText: View {
     let title: String
@@ -429,6 +446,83 @@ private struct ReadableWidth: ViewModifier {
         content
             .contentMargins(.horizontal, width > 800 ? (width - 720) / 2 : nil, for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+#endif
+
+#if os(iOS)
+/// Settings › Set Up Apple TV: while it's open, this phone announces its
+/// server on the local network. An Apple TV on its first screen lists it;
+/// choosing it sends this phone the TV's code, and one tap here approves
+/// it as this viewer.
+struct TVSetupView: View {
+    @EnvironmentObject private var app: AppModel
+    @StateObject private var holder = HelperHolder()
+    @State private var typed = ""
+
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch holder.helper?.state ?? .starting {
+                    case .starting:
+                        Label("Getting ready\u{2026}", systemImage: "antenna.radiowaves.left.and.right")
+                    case .announcing:
+                        Label("Ready", systemImage: "appletv")
+                            .font(.brand(.headline))
+                        Text("On your Apple TV, open Reeltinee and choose \u{201C}From \(UIDevice.current.name)\u{201D}. Keep this screen open; you\u{2019}ll be asked to approve it here.")
+                    case .approved(let device):
+                        Label("\(device) is signed in", systemImage: "checkmark.circle.fill")
+                            .font(.brand(.headline))
+                        Text("It signs in as you. Its session shows on your server\u{2019}s account page, where you can remove it.")
+                    case .failed(let message):
+                        Label("Couldn\u{2019}t set up the Apple TV", systemImage: "exclamationmark.triangle")
+                            .font(.brand(.headline))
+                        Text(message)
+                    }
+                }
+                .padding(.vertical, 6)
+            } footer: {
+                Text("Both need to be on the same Wi-Fi network. On the Apple TV you can also scan its code with this phone\u{2019}s camera, or type the code on your server\u{2019}s /pair page.")
+            }
+            .settingsRow()
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.ink)
+        .navigationTitle("Set Up Apple TV")
+        .onAppear {
+            holder.start(client: app.client, server: app.server)
+        }
+        .onDisappear { holder.helper?.stop() }
+        // The code came over the network, where anyone could have sent it: the viewer types its last characters
+        // from their own TV's screen, and only a match is approved.
+        .alert(holder.helper?.waiting.map { "Sign in \($0.device)?" } ?? "",
+               isPresented: Binding(get: { holder.helper?.waiting != nil },
+                                    set: { if !$0, holder.helper?.waiting != nil { holder.helper?.answer(approve: false) } }),
+               presenting: holder.helper?.waiting) { _ in
+            TextField("Last \(TVSetupHelper.confirmLength) characters", text: $typed)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+            Button("Sign In") { holder.helper?.answer(approve: true, typed: typed); typed = "" }
+            Button("Not Now", role: .cancel) { holder.helper?.answer(approve: false); typed = "" }
+        } message: { _ in
+            Text("It will sign in as you. Type the last \(TVSetupHelper.confirmLength) characters of the code on your Apple TV\u{2019}s screen.")
+        }
+    }
+
+    /// Owns the helper for the screen's life, and republishes its changes.
+    @MainActor
+    final class HelperHolder: ObservableObject {
+        @Published private(set) var helper: TVSetupHelper?
+        private var watch: AnyCancellable?
+
+        func start(client: ReeltineeClient, server: String) {
+            guard helper == nil else { return }
+            let helper = TVSetupHelper(client: client, server: server, name: UIDevice.current.name)
+            watch = helper.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+            self.helper = helper
+            helper.start()
+        }
     }
 }
 #endif

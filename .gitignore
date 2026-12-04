@@ -7,3 +7,4 @@ fastlane/screenshots/
 fastlane/report.xml
 fastlane/README.md
 *.p8
+__pycache__/

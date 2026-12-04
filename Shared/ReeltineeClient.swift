@@ -54,6 +54,8 @@ actor ReeltineeClient {
     private var accessToken: String?
     private var accessExpiry = Date.distantPast
     private var refreshTask: Task<Void, Error>?
+    /// Bumped by signOut: a refresh begun before it stores nothing.
+    private var authEpoch = 0
     private let session: URLSession
     /// For calls that wait on FFmpeg: starting a program from the archive
     /// or restarting it elsewhere can take 20 s and more.
@@ -81,14 +83,23 @@ actor ReeltineeClient {
         if let date = try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
             return date
         }
-        // The format style's defaults read no colon in an offset.
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        if let date = plain.date(from: text) { return date }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: text)
+        // The format style's defaults read no colon in an offset. Made once:
+        // a guide page parses thousands of times.
+        if let date = isoPlain.date(from: text) { return date }
+        return isoFractional.date(from: text)
     }
+
+    // ISO8601DateFormatter is thread-safe once configured.
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
 
     static let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -123,13 +134,20 @@ actor ReeltineeClient {
     /// rather than crashing the app; one that still won't parse asks the
     /// server's root, which answers with an error the caller handles.
     func url(_ path: String) -> URL {
-        if let url = URL(string: path, relativeTo: base) { return url.absoluteURL }
+        if let url = URL(string: path, relativeTo: base) { return Self.web(url.absoluteURL) ?? base }
         let allowed = CharacterSet.urlPathAllowed.union(CharacterSet(charactersIn: "?&=%"))
         if let escaped = path.addingPercentEncoding(withAllowedCharacters: allowed),
            let url = URL(string: escaped, relativeTo: base) {
-            return url.absoluteURL
+            return Self.web(url.absoluteURL) ?? base
         }
         return base
+    }
+
+    /// `url` if it is http or https. A server's path never names a local
+    /// file or another scheme for the player to open.
+    static func web(_ url: URL) -> URL? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        return url
     }
 
     // MARK: Server
@@ -169,7 +187,31 @@ actor ReeltineeClient {
         return poll.user
     }
 
+    /// Approves another device's pairing code as this signed-in viewer
+    /// (Settings › Set Up Apple TV).
+    /// The TV a code belongs to, as the server knows it; throws for a code
+    /// no TV is waiting with (404) or one that expired (410).
+    func pairLookup(code: String) async throws -> PairDevice {
+        try await send("POST", "/api/v1/auth/pair/lookup", body: ["code": code])
+    }
+
+    /// Ends a pending code (server 1.4.0): it lasts only while the TV shows
+    /// it (owner). Best effort: an older server
+    /// without the call keeps its ten-minute limit.
+    func pairCancel(secret: String) async {
+        let _: Empty? = try? await send("POST", "/api/v1/auth/pair/cancel", body: ["device_secret": secret], auth: false)
+    }
+
+    func pairApprove(code: String) async throws {
+        let _: Empty = try await send("POST", "/api/v1/auth/pair/approve", body: ["code": code])
+    }
+
     func signOut() async {
+        // A refresh in flight finishes first, so the token signed out is the
+        // newest; the epoch then stops any later one from storing tokens
+        // again.
+        if let refreshTask { _ = try? await refreshTask.value }
+        authEpoch += 1
         if let refresh = tokens.read() {
             let _: Empty? = try? await send("POST", "/api/v1/auth/logout",
                                             body: ["refresh_token": refresh], auth: false)
@@ -177,6 +219,8 @@ actor ReeltineeClient {
         accessToken = nil
         accessExpiry = .distantPast
         tokens.write(nil)
+        // Again: a refresh begun while the logout was in flight stores nothing.
+        authEpoch += 1
     }
 
     // MARK: Library and playback
@@ -214,6 +258,16 @@ actor ReeltineeClient {
     }
 
     /// Escapes a value for a query or one path segment (refs and cursors are opaque).
+    /// `value` as one path segment: escaped as a query value is, and never
+    /// the dot segments URL resolution would climb out with.
+    static func segment(_ value: String) -> String {
+        switch query(value) {
+        case ".": return "%2E"
+        case "..": return "%2E%2E"
+        case let escaped: return escaped
+        }
+    }
+
     static func query(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
@@ -255,18 +309,18 @@ actor ReeltineeClient {
     }
 
     func progress(_ ticket: String, positionMs: Int64, paused: Bool) async throws {
-        let _: Empty = try await send("POST", "/api/v1/playback/\(ticket)/progress",
+        let _: Empty = try await send("POST", "/api/v1/playback/\(Self.segment(ticket))/progress",
                                       body: PositionRequest(positionMs: positionMs, paused: paused))
     }
 
     /// Moves a catch-up session on the server: its playlist holds only what
     /// has been written, so a seek past that must start the archive there.
     func seek(_ ticket: String, positionMs: Int64) async throws -> SeekResult {
-        try await send("POST", "/api/v1/playback/\(ticket)/seek", body: SeekRequest(positionMs: positionMs), slow: true)
+        try await send("POST", "/api/v1/playback/\(Self.segment(ticket))/seek", body: SeekRequest(positionMs: positionMs), slow: true)
     }
 
     func stop(_ ticket: String) async {
-        let _: Empty? = try? await send("DELETE", "/api/v1/playback/\(ticket)")
+        let _: Empty? = try? await send("DELETE", "/api/v1/playback/\(Self.segment(ticket))")
     }
 
     // MARK: Recordings
@@ -357,10 +411,11 @@ actor ReeltineeClient {
         let _: Empty = try await send(on ? "PUT" : "DELETE", "/api/v1/items/\(Self.query(ref))/played")
     }
 
-    func search(_ text: String, limit: Int = 60) async throws -> [LibraryItem] {
+    func search(_ text: String, limit: Int = 60) async throws -> SearchResult {
         let page: ItemPage = try await send("GET", "/api/v1/search?q=\(Self.query(text))&kinds=movie,series&limit=\(limit)")
         // Channels play from Live TV.
-        return page.items.filter { $0.kind == "movie" || $0.kind == "series" }
+        return SearchResult(items: page.items.filter { $0.kind == "movie" || $0.kind == "series" },
+                            incomplete: page.incomplete ?? false)
     }
 
     func item(_ ref: String) async throws -> ItemDetail {
@@ -394,10 +449,11 @@ actor ReeltineeClient {
     /// `streamedFallback` a streamed copy because the owned one failed);
     /// `convert` asks for it converted. `lowData` holds it to low data
     /// mode's cap (the request's and the profile's); `owned` asks for the
-    /// owned copy, never a streamed one the server would prefer.
+    /// owned copy, never a streamed one the server would prefer; `maxHeight`
+    /// is the Quality pick (0 for Auto).
     func playItem(_ ref: String, startMs: Int64, startDurationMs: Int64? = nil, trailer: Bool = false, version: String? = nil,
                   versionAuto: Bool = false, streamedFallback: Bool = false, convert: Bool = false,
-                  lowData: Bool = false, owned: Bool = false) async throws -> Ticket {
+                  lowData: Bool = false, owned: Bool = false, maxHeight: Int = 0) async throws -> Ticket {
         try await send("POST", "/api/v1/playback",
                        body: ItemPlayRequest(item: ref, startMs: max(startMs, 0),
                                              startDurationMs: startMs > 0 && (startDurationMs ?? 0) > 0 ? startDurationMs : nil,
@@ -407,7 +463,7 @@ actor ReeltineeClient {
                                              versionAuto: version != nil && versionAuto ? true : nil,
                                              streamedFallback: version != nil && streamedFallback ? true : nil,
                                              convert: convert ? true : nil,
-                                             maxHeight: lowData ? LowDataCap.height : nil,
+                                             maxHeight: QualitySetting.maxHeight(pick: maxHeight, lowData: lowData),
                                              lowData: lowData ? true : nil,
                                              owned: owned ? true : nil),
                        slow: true)
@@ -416,7 +472,7 @@ actor ReeltineeClient {
     /// Ends a film's or episode's ticket where it got to, which is what
     /// Reeltinee keeps for resume and watched.
     func stop(_ ticket: String, positionMs: Int64) async {
-        let _: Empty? = try? await send("DELETE", "/api/v1/playback/\(ticket)",
+        let _: Empty? = try? await send("DELETE", "/api/v1/playback/\(Self.segment(ticket))",
                                         body: StopRequest(positionMs: max(positionMs, 0)))
     }
 
@@ -454,11 +510,13 @@ actor ReeltineeClient {
     /// server's 30 s grace ends the session.
     private func refresh() async throws {
         if let refreshTask { return try await refreshTask.value }
+        let epoch = authEpoch
         let task = Task {
             guard let token = self.tokens.read() else { throw ClientError.signedOut }
             do {
                 let t: Tokens = try await self.send("POST", "/api/v1/auth/refresh",
                                                     body: ["refresh_token": token], auth: false)
+                guard self.authEpoch == epoch else { throw ClientError.signedOut }
                 self.store(access: t.accessToken, refresh: t.refreshToken, expiresIn: t.expiresIn)
             } catch ClientError.server(let status, _, _) where status == 401 {
                 self.tokens.write(nil)
@@ -472,11 +530,13 @@ actor ReeltineeClient {
 
     private func send<T: Decodable>(_ method: String, _ path: String, body: (any Encodable)? = nil,
                                     auth: Bool = true, slow: Bool = false) async throws -> T {
-        var (data, response) = try await raw(method, path, body: body, auth: auth, slow: slow)
+        var (data, response, sent) = try await raw(method, path, body: body, auth: auth, slow: slow)
         if response.statusCode == 401, auth {
             // The access token was revoked or lapsed early: refresh once and retry.
-            accessToken = nil
-            (data, response) = try await raw(method, path, body: body, auth: auth, slow: slow)
+            // Only the token this request sent is dropped: another request may
+            // have refreshed it meanwhile.
+            if accessToken == sent { accessToken = nil }
+            (data, response, _) = try await raw(method, path, body: body, auth: auth, slow: slow)
         }
         if response.statusCode == 429 {
             let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 5
@@ -495,7 +555,7 @@ actor ReeltineeClient {
     }
 
     private func raw(_ method: String, _ path: String, body: (any Encodable)?,
-                     auth: Bool, slow: Bool = false) async throws -> (Data, HTTPURLResponse) {
+                     auth: Bool, slow: Bool = false) async throws -> (Data, HTTPURLResponse, String?) {
         var req = URLRequest(url: url(path))
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -505,11 +565,14 @@ actor ReeltineeClient {
         }
         // The token goes to the chosen server only: an absolute URL it hands back
         // (an image on another host) is asked for without it.
+        var sent: String?
         if auth, let target = req.url, Self.sameOrigin(target, base) {
-            req.setValue("Bearer \(try await validAccessToken())", forHTTPHeaderField: "Authorization")
+            let token = try await validAccessToken()
+            sent = token
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         let (data, response) = try await (slow ? slowSession : session).data(for: req)
         guard let http = response as? HTTPURLResponse else { throw ClientError.badResponse }
-        return (data, http)
+        return (data, http, sent)
     }
 }

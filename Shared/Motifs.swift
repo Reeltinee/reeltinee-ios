@@ -171,7 +171,7 @@ struct TicketStub: View {
 // MARK: - Drive-in scenery
 
 /// The drive-in at dusk: the sky, the sun going down, the screen on its
-/// post, the tree line and cars, in the theme's colours. Decorative.
+/// post, the tree line and cars, in the theme's colors. Decorative.
 struct DriveInScenery: View {
     var sun = true
 
